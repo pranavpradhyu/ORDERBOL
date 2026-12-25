@@ -1,0 +1,9 @@
+sarvamai>=0.1.52
+python-dotenv
+streamlit>=1.50
+pandas
+numpy
+noisereduce
+soundfile
+scipy
+imageio-ffmpeg

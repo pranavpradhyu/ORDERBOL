@@ -1,0 +1,113 @@
+[
+  {
+    "sku_id": "PAR-G-005",
+    "brand": "Parle-G",
+    "name": "Parle-G Gold Biscuit ₹5 Pack",
+    "pack_size": "5-rupee pack",
+    "unit": "peti",
+    "price_per_unit": 240,
+    "aliases": [
+      "parle-g",
+      "parle g",
+      "parle",
+      "parle biscuit",
+      "parle 5"
+    ]
+  },
+  {
+    "sku_id": "PAR-G-020",
+    "brand": "Parle-G",
+    "name": "Parle-G Gold Biscuit ₹20 Pack",
+    "pack_size": "20-rupee pack",
+    "unit": "peti",
+    "price_per_unit": 480,
+    "aliases": [
+      "parle-g",
+      "parle g",
+      "parle",
+      "parle 20",
+      "parle bada"
+    ]
+  },
+  {
+    "sku_id": "SRF-EW-1KG",
+    "brand": "Surf Excel",
+    "name": "Surf Excel Easy Wash 1kg",
+    "pack_size": "1kg",
+    "unit": "packet",
+    "price_per_unit": 140,
+    "aliases": [
+      "surf",
+      "surf excel",
+      "surf 1kg",
+      "saraf"
+    ]
+  },
+  {
+    "sku_id": "FRT-SL-15L",
+    "brand": "Fortune",
+    "name": "Fortune Sunlite Refined Oil 15L",
+    "pack_size": "15L",
+    "unit": "tin",
+    "price_per_unit": 2150,
+    "aliases": [
+      "fortune",
+      "fortune oil",
+      "fortune sunlite",
+      "oil tin"
+    ]
+  },
+  {
+    "sku_id": "MGI-2M-070",
+    "brand": "Maggi",
+    "name": "Maggi 2-Minute Noodles 70g",
+    "pack_size": "70g",
+    "unit": "box",
+    "price_per_unit": 840,
+    "aliases": [
+      "maggi",
+      "maggie",
+      "noodles"
+    ]
+  },
+  {
+    "sku_id": "TAT-SLT-1KG",
+    "brand": "Tata Salt",
+    "name": "Tata Salt Vacuum Evaporated 1kg",
+    "pack_size": "1kg",
+    "unit": "bag",
+    "price_per_unit": 720,
+    "aliases": [
+      "tata salt",
+      "namak",
+      "tata namak",
+      "salt"
+    ]
+  },
+  {
+    "sku_id": "CLG-ST-100",
+    "brand": "Colgate",
+    "name": "Colgate Strong Teeth 100g",
+    "pack_size": "100g",
+    "unit": "dozen",
+    "price_per_unit": 660,
+    "aliases": [
+      "colgate",
+      "paste",
+      "colgate 100g"
+    ]
+  },
+  {
+    "sku_id": "DET-SP-075",
+    "brand": "Dettol",
+    "name": "Dettol Original Soap 75g",
+    "pack_size": "75g",
+    "unit": "dozen",
+    "price_per_unit": 420,
+    "aliases": [
+      "dettol",
+      "dettol soap",
+      "dettol sabun"
+    ]
+  }
+]
