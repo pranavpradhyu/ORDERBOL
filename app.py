@@ -1,153 +1,284 @@
-"""OrderBol dashboard. Run with: streamlit run app.py"""
-import os                                         # file extension of uploads
-import re                                         # safe file name for the CSV
+"""OrderBol order desk. Run with: streamlit run app.py"""
+import os                                          # file extensions
+import re                                          # safe file names
 
-import pandas as pd                               # order table and CSV
-import streamlit as st                            # the web interface
+import pandas as pd                                # tables and CSV
+import streamlit as st                             # web interface
 
-import core                                       # our order logic
+import core                                        # order logic
 
 st.set_page_config(page_title="OrderBol - Distributor Order Desk", layout="wide")
 
-catalog = core.load_catalog()                     # read products
-by_id = {c["sku_id"]: c for c in catalog}         # look up a product by id
-state = st.session_state                          # values that survive page reruns
-state.setdefault("result", None)                  # current order
-state.setdefault("order_id", 0)                   # changes per order so old choices don't carry over
-state.setdefault("clean_audio", None)             # cleaned audio to play back
-state.setdefault("voice", None)                   # (script, audio) of the last read-back
+LANGUAGES = {"hi-IN": "Hindi", "ta-IN": "Tamil", "kn-IN": "Kannada",   # codes to names
+             "mr-IN": "Marathi", "en-IN": "English"}
+SAMPLES = [                                        # made-up messages for demos
+    ("Lakshmi Kirana Store", "hi-IN", "Bhaiya 2 peti Parle-G, 5 packet Surf aur 1 tin Fortune oil bhej dena"),
+    ("Sri Balaji Traders", "ta-IN", "Anna, 3 box Maggi, 2 bag Tata salt anuppunga"),
+    ("Verma General Store", "hi-IN", "1 dozen Colgate aur 2 dozen Dettol sabun chahiye"),
+    ("Gupta & Sons", "kn-IN", "Sir, 4 peti Parle 20 mattu 1 tin oil kalisi"),
+]
+
+catalog = core.load_catalog()                      # products
+by_id = {c["sku_id"]: c for c in catalog}          # product by id
+state = st.session_state                           # survives page reruns
 
 
-def reset():
-    """Forget the previous order before processing a new one."""
-    state.result = state.clean_audio = state.voice = None
-    state.order_id += 1
+def add_order(store, source, lang, text=None, data=None, filename=None):
+    """Put a new, unprocessed order at the top of the feed."""
+    state.next_id += 1
+    state.orders.insert(0, {
+        "id": state.next_id, "store": store, "source": source, "lang": lang,
+        "text": text, "data": data, "filename": filename,     # the raw input
+        "result": None, "confirmed": False, "flag": False,    # filled in later
+        "choices": {}, "quantities": {}, "voice": None})      # user's answers and read-back
+    state.active = state.next_id                   # open it straight away
 
 
-st.title("OrderBol - Distributor Order Desk")
-st.caption("Voice notes and text orders to catalog-matched order sheets")
-left, right = st.columns([1, 1.3], gap="large")   # input on the left, result on the right
+if "orders" not in state:                          # first visit: load the samples
+    state.orders, state.next_id, state.active, state.sim = [], 0, None, 0
+    for store, lang, message in reversed(SAMPLES):
+        add_order(store, "text", lang, text=message)
 
-with left:
-    st.subheader("1. Incoming order")
-    mode = st.radio("Input type", ["Voice note", "Text message"], horizontal=True)
-    retailer = st.text_input("Retailer name", "Lakshmi Kirana Store")
 
-    if mode == "Voice note":
-        upload = st.file_uploader("Upload a voice note",
-                                  type=["wav", "mp3", "m4a", "ogg", "opus", "aac"])
-        use_denoise = st.checkbox("Reduce background noise", value=False)
-        if st.button("Extract order", type="primary", width="stretch"):
-            reset()
-            if upload is None:
-                st.warning("Upload a voice note first.")
-            else:
-                try:
-                    with st.spinner("Listening and matching..."):
-                        suffix = os.path.splitext(upload.name)[1].lower()
-                        samples = core.decode_audio(upload.getvalue(), suffix)
-                        if use_denoise:
-                            samples = core.denoise(samples)
-                            state.clean_audio = core.to_wav(samples)
-                        client = core.get_client()
-                        text = core.transcribe(client, samples, catalog)
-                        state.result = core.extract_order(client, text, catalog)
-                except Exception as e:             # show a message instead of a crash
-                    st.error(f"Could not process the order: {e}")
-        if state.clean_audio:
-            st.audio(state.clean_audio, format="audio/wav")
+def status_of(order):
+    """Label shown in the feed."""
+    if order["confirmed"]:
+        return "CONFIRMED"
+    return "NEEDS CHECK" if order["result"] else "NEW"
+
+
+def open_questions(order):
+    """True when a processed order still has something to ask."""
+    if not order["result"]:
+        return False
+    return bool(core.review(order["result"], catalog, order["choices"], order["quantities"])[2])
+
+
+def process(order, use_denoise):
+    """Run speech or slip reading, then match products."""
+    client = core.get_client()
+    if order["source"] == "voice":
+        suffix = os.path.splitext(order["filename"])[1].lower() or ".wav"
+        samples = core.decode_audio(order["data"], suffix)
+        if use_denoise:
+            samples = core.denoise(samples)
+        order["seconds"] = len(samples) / core.SAMPLE_RATE
+        text = core.transcribe(client, samples, catalog)
+    elif order["source"] == "slip":
+        text = core.read_slip(client, order["data"], order["filename"], order["lang"])
     else:
-        text = st.text_area("Paste the message", height=140, value=(
-            "Arre bhaiya good morning. 2 peti Parle-G, 5 packet Surf aur "
-            "1 tin Fortune oil bhej dena. Thanks!"))
-        if st.button("Extract order", type="primary", width="stretch"):
-            reset()
-            if not text.strip():
-                st.warning("Paste some order text.")
-            else:
-                try:
-                    with st.spinner("Matching products..."):
-                        state.result = core.extract_order(core.get_client(), text, catalog)
-                except Exception as e:
-                    st.error(f"Could not process the order: {e}")
+        text = order["text"]
+    order["result"] = core.extract_order(client, text, catalog)
 
-with right:
-    st.subheader("2. Check and confirm")
-    result = state.result
-    if not result:
-        st.info("Add an order on the left.")
-        st.stop()                                  # nothing more to draw
 
-    with st.expander("What was heard", expanded=True):
-        st.text("Input: " + result["raw_input"])
-        st.text("Order: " + result.get("clean_context", ""))
-        if result.get("ignored_noise"):
-            st.text("Ignored: " + ", ".join(result["ignored_noise"]))
+# ---------- Header ----------
+title, controls = st.columns([3, 1])
+title.title("OrderBol - Distributor Order Desk")
+language = controls.selectbox("Language", ["All"] + list(LANGUAGES.values()))
+if controls.button("+ Simulate order", width="stretch"):
+    store, lang, message = SAMPLES[state.sim % len(SAMPLES)]     # take the samples in turn
+    state.sim += 1
+    add_order(store, "text", lang, text=message)
 
-    rows, questions, unmatched = [], [], []        # confirmed lines, open questions, unknown items
-    if not result.get("items"):
-        st.warning("No products were found in this message.")
+counts = st.columns(3)                             # filled in at the end, after any changes
 
-    for i, item in enumerate(result.get("items", [])):
-        key = f"{state.order_id}_{i}"              # unique per order and line
-        status, spoken = item["status"], item["spoken_text"]
-        question = item.get("clarification_question") or f"{spoken}: kaunsa chahiye?"
-
-        if status == "unmatched":
-            unmatched.append(spoken)
-            st.error(f"Not in catalog: {spoken}")
-            continue
-
-        sku = item["sku_id"] if status == "matched" else None
-        if sku is None:                            # ambiguous: the person must choose
-            st.warning(f"Clarify '{spoken}': {question}")
-            sku = st.selectbox("Choose the product", item["candidates"] or list(by_id),
-                               index=None, placeholder="Not chosen yet",
-                               format_func=lambda s: by_id[s]["name"], key="sku_" + key)
-
-        qty = item.get("qty") or None
-        if not qty or qty < 0:                     # quantity missing: ask, don't assume
-            qty = st.number_input(f"Quantity for '{spoken}'", min_value=1, value=None,
-                                  step=1, key="qty_" + key)
-
-        if sku is None:
-            questions.append(question)
-        elif qty is None:
-            questions.append(f"{spoken}: kitna chahiye?")
+with st.expander("Add a retailer order"):
+    store = st.text_input("Retailer name", "New retailer")
+    kind = st.radio("Input", ["Record", "Upload audio", "Slip photo", "Text"], horizontal=True)
+    lang = st.selectbox("Language of the order", list(LANGUAGES), format_func=LANGUAGES.get)
+    recorded = uploaded = photo = None
+    message = ""
+    if kind == "Record":
+        recorded = st.audio_input("Speak the order")
+    elif kind == "Upload audio":
+        uploaded = st.file_uploader("Voice note", type=["wav", "mp3", "m4a", "ogg", "opus", "aac"])
+    elif kind == "Slip photo":
+        photo = st.file_uploader("Photo of the slip", type=["jpg", "jpeg", "png"])
+    else:
+        message = st.text_area("Message")
+    if st.button("Add to feed", type="primary"):
+        audio = recorded or uploaded
+        if audio:
+            add_order(store, "voice", lang, data=audio.getvalue(), filename=audio.name or "rec.wav")
+        elif photo:
+            add_order(store, "slip", lang, data=photo.getvalue(), filename=photo.name)
+        elif message.strip():
+            add_order(store, "text", lang, text=message.strip())
         else:
-            product = by_id[sku]
-            unit = item.get("unit") or product["unit"]
-            rows.append({"SKU": sku, "Product": product["name"], "Qty": qty, "Unit": unit,
-                         "Est. Total (Rs)": core.estimate(qty, item.get("unit"), product)})
-            st.success(f"{product['name']}: {qty:g} {unit}")
+            st.warning("Record, upload or type an order first.")
 
-    if rows:
-        table = pd.DataFrame(rows)
-        st.dataframe(table, hide_index=True, width="stretch")
-        priced = table["Est. Total (Rs)"].dropna()
-        st.metric("Estimated total", f"Rs {priced.sum():,.0f}")
-        if len(priced) < len(table):
-            st.caption("Lines whose unit differs from the catalog unit are not priced.")
+use_denoise = st.checkbox("Reduce background noise in voice notes", value=False)
+feed, desk = st.columns([1, 2.6], gap="large")
 
-    if questions:
-        st.info(f"{len(questions)} line(s) still need an answer before export.")
+# ---------- Left: incoming orders ----------
+with feed:
+    st.subheader("Incoming orders")
+    icons = {"voice": "🎙️ voice note", "slip": "📷 handwritten slip", "text": "💬 text message"}
+    for order in state.orders:
+        name = LANGUAGES[order["lang"]]
+        if language != "All" and name != language:  # apply the language filter
+            continue
+        with st.container(border=True):
+            st.text(order["store"])
+            st.caption(f"{icons[order['source']]} · {name}")
+            flag = " · CREDIT FLAG" if order["flag"] else ""
+            st.caption(f"**{status_of(order)}**{flag}")
+            if st.button("Open", key=f"open_{order['id']}", width="stretch",
+                         type="primary" if order["id"] == state.active else "secondary"):
+                state.active = order["id"]
+                st.rerun()
 
-    script = core.readback_script(rows, questions)
-    col1, col2 = st.columns(2)
-    if col1.button("Generate voice read-back", disabled=not script, width="stretch"):
-        try:
-            with st.spinner("Generating audio..."):
-                state.voice = (script, core.speak(core.get_client(), script))
-        except Exception as e:
-            st.error(f"Read-back failed: {e}")
 
-    safe = re.sub(r"[^A-Za-z0-9]+", "_", retailer).strip("_").lower() or "retailer"
-    csv = pd.DataFrame(rows).to_csv(index=False).encode("utf-8")
-    col2.download_button("Download order sheet (CSV)", csv, f"{safe}_order.csv", "text/csv",
-                         disabled=bool(questions) or not rows, width="stretch")
-    if unmatched:
-        st.caption("Not included in the sheet: " + ", ".join(unmatched))
+def reply_box(order):
+    """Phase 2: fill in open questions from the retailer's spoken or typed reply."""
+    oid, result = order["id"], order["result"]
+    pending = core.open_lines(result, order["choices"], order["quantities"])
+    if order.get("note"):                          # message from the last reply
+        st.success(order.pop("note"))
+    if not pending:
+        return                                     # nothing left to ask
+    spoken = st.audio_input("Record the retailer's answer", key=f"voice_reply_{oid}")
+    typed = st.text_input("Or type it, for example: 20 wala", key=f"text_reply_{oid}")
+    if not st.button("Apply answer", key=f"apply_{oid}"):
+        return
+    if not spoken and not typed.strip():
+        st.warning("Record or type an answer first.")
+        return
+    try:
+        with st.spinner("Reading the answer..."):
+            client = core.get_client()
+            reply = typed.strip() or core.transcribe(
+                client, core.decode_audio(spoken.getvalue(), ".wav"), catalog)
+            answers = core.resolve_reply(client, reply, pending, catalog)
+    except Exception as e:
+        st.error(f"Could not apply the answer: {e}")
+        return
+    if not answers:
+        st.warning(f"No clear answer in: {reply}")
+        return
+    for ans in answers:                            # save and show on the widgets
+        i = ans["line"]
+        if ans["sku_id"]:
+            order["choices"][i] = state[f"sku_{oid}_{i}"] = ans["sku_id"]
+        if ans["qty"]:
+            order["quantities"][i] = state[f"qty_{oid}_{i}"] = ans["qty"]
+    order["note"] = f"Heard: {reply}. Updated {len(answers)} line(s)."
+    st.rerun()                                     # redraw with the new answers
 
-    if state.voice and state.voice[0] == script:   # hide audio that no longer matches the order
-        st.caption(script)
-        st.audio(state.voice[1], format="audio/wav")
+
+def workspace(order):
+    """Right-hand side: the three steps for the selected order."""
+    oid, result = order["id"], order["result"]
+    st.subheader("Active order")
+    st.text(order["store"])
+
+    # ----- 1. Raw input and understanding -----
+    with st.container(border=True):
+        st.markdown("**1. Raw input and AI understanding**")
+        if order["source"] == "voice":
+            st.audio(order["data"])
+        elif order["source"] == "slip":
+            st.image(order["data"], width=260)
+        else:
+            st.text(order["text"])
+        if st.button("Process order" if not result else "Process again", key=f"run_{oid}",
+                     type="primary" if not result else "secondary",
+                     disabled=order["confirmed"]):
+            order.update(result=None, choices={}, quantities={}, voice=None)
+            for key in [k for k in state if str(k).startswith((f"sku_{oid}_", f"qty_{oid}_"))]:
+                del state[key]                     # drop answers to the old result
+            try:
+                with st.spinner("Reading and matching..."):
+                    process(order, use_denoise)
+            except Exception as e:
+                st.error(f"Could not process the order: {e}")
+            result = order["result"]
+        if result:
+            a, b = st.columns(2)
+            a.caption("What was heard or read")
+            a.text(result["raw_input"])
+            b.caption("English translation")
+            b.text(result.get("english_translation", ""))
+    if not result:
+        return                                     # nothing else to show yet
+
+    # ----- 2. Matched order table and ambiguity check -----
+    with st.container(border=True):
+        st.markdown("**2. Matched order and ambiguity check**")
+        table_area = st.empty()                    # drawn after the answers are read
+        if not order["confirmed"]:
+            reply_box(order)                       # must run before the dropdowns below
+        for i, item in enumerate(result.get("items", [])):
+            if item["status"] == "unmatched":
+                continue
+            if item["status"] != "matched":
+                key = f"sku_{oid}_{i}"
+                if key not in state:               # restore an earlier answer
+                    state[key] = order["choices"].get(i)
+                order["choices"][i] = st.selectbox(
+                    f"Which product is '{item['spoken_text']}'?",
+                    item["candidates"] or list(by_id), index=None, key=key,
+                    placeholder="Not chosen yet", disabled=order["confirmed"],
+                    format_func=lambda s: by_id[s]["name"])
+            if (item.get("qty") or 0) <= 0:
+                key = f"qty_{oid}_{i}"
+                if key not in state:
+                    state[key] = order["quantities"].get(i)
+                order["quantities"][i] = st.number_input(
+                    f"Quantity for '{item['spoken_text']}'", min_value=1, step=1,
+                    value=None, key=key, disabled=order["confirmed"])
+        lines, rows, questions, unmatched = core.review(
+            result, catalog, order["choices"], order["quantities"])
+        if lines:
+            table_area.dataframe(pd.DataFrame(lines), hide_index=True, width="stretch")
+        else:
+            table_area.warning("No products were found.")
+
+        script = core.readback_script(rows, questions)
+        st.caption("Bulbul voice prompt")
+        st.text(script or "Nothing to read yet.")
+
+    # ----- 3. Actions and export -----
+    with st.container(border=True):
+        st.markdown("**3. Actions and export**")
+        c1, c2, c3 = st.columns(3)
+        if c1.button("Read back via Bulbul", key=f"say_{oid}", disabled=not script, width="stretch"):
+            try:
+                with st.spinner("Generating audio..."):
+                    order["voice"] = (script, core.speak(core.get_client(), script))
+            except Exception as e:
+                st.error(f"Read-back failed: {e}")
+        if c2.button("Approve order", key=f"ok_{oid}", type="primary", width="stretch",
+                     disabled=bool(questions) or not rows or order["confirmed"]):
+            order["confirmed"] = True
+            st.rerun()
+        if c3.button("Remove credit flag" if order["flag"] else "Flag credit / review",
+                     key=f"flag_{oid}", width="stretch"):
+            order["flag"] = not order["flag"]
+            st.rerun()
+        if order["voice"] and order["voice"][0] == script:   # only if still up to date
+            st.audio(order["voice"][1], format="audio/wav")
+        if rows:
+            total = sum(r["Est. Total (Rs)"] or 0 for r in rows)
+            st.text(f"Estimated total: Rs {total:,.0f}")
+            if any(r["Est. Total (Rs)"] is None for r in rows):
+                st.caption("Lines in a different unit from the catalog are not priced.")
+        if unmatched:
+            st.caption("Not included: " + ", ".join(unmatched))
+        if order["confirmed"]:
+            safe = re.sub(r"[^A-Za-z0-9]+", "_", order["store"]).strip("_") or "order"
+            st.download_button("Download order sheet (CSV)",
+                               pd.DataFrame(rows).to_csv(index=False).encode("utf-8"),
+                               f"{safe}_{oid}.csv", "text/csv", key=f"csv_{oid}")
+
+
+with desk:
+    current = next((o for o in state.orders if o["id"] == state.active), None)
+    if current:
+        workspace(current)
+
+# ---------- Header counts, drawn last so they are up to date ----------
+counts[0].metric("Pending", sum(not o["confirmed"] for o in state.orders))
+counts[1].metric("Needs clarification",
+                 sum(open_questions(o) and not o["confirmed"] for o in state.orders))
+counts[2].metric("Credit flags", sum(o["flag"] for o in state.orders))

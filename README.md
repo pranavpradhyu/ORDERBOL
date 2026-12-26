@@ -22,8 +22,9 @@ Excel. It is slow, and ambiguous items — which pack size, how many — cause c
 2. Transcribes or reads it, keeping mixed-language text intact
 3. Extracts the ordered items and matches each to the distributor's catalog
 4. Flags anything ambiguous and asks a short clarifying question — it never guesses a pack size
-5. Reads the confirmed order back to the retailer as audio
-6. Exports the approved order as a CSV order sheet
+5. Takes the retailer's spoken or typed answer and updates the order
+6. Reads the confirmed order back to the retailer as audio
+7. Exports the approved order as a CSV order sheet
 
 ## Sarvam AI products used
 

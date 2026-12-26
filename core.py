@@ -5,6 +5,9 @@ import json                                      # read the catalog and the mode
 import os                                        # environment variables and file paths
 import subprocess                                # run ffmpeg
 import tempfile                                  # short-lived copy of the uploaded audio
+import time                                      # wait between slip-reading status checks
+import urllib.request                            # download the slip-reading result
+import zipfile                                   # the result arrives as a ZIP
 
 import imageio_ffmpeg                            # ships an ffmpeg program, so nothing to install by hand
 import noisereduce as nr                         # spectral noise reduction
@@ -114,6 +117,7 @@ def _obj(props):
 STRING = {"type": "string"}                                              # reused schema types
 SCHEMA = _obj({
     "clean_context": STRING,                                             # order text without chatter
+    "english_translation": STRING,                                       # for staff who read English
     "ignored_noise": {"type": "array", "items": STRING},                 # what was skipped
     "items": {"type": "array", "items": _obj({
         "spoken_text": STRING,                                           # the retailer's words
@@ -130,7 +134,7 @@ def extract_order(client, text, catalog):
     """Ask Sarvam-105B for the order lines, then check the answer."""
     system = (
         "You take orders for an Indian FMCG distributor. Ignore greetings, chatter and filler. "
-        "Match each ordered product to the catalog.\n"
+        "Match each ordered product to the catalog. Also give an English translation of the message.\n"
         "Exactly one SKU fits: status 'matched' and its sku_id.\n"
         "Several SKUs fit: status 'needs_clarification', sku_id '', list them in candidates, "
         "ask a short Hinglish question. Never guess a pack size.\n"
@@ -164,6 +168,65 @@ def extract_order(client, text, catalog):
     return result
 
 
+# ---------- Phase 2: the retailer answers the question ----------
+ANSWERS = _obj({"answers": {"type": "array", "items": _obj({
+    "line": {"type": "integer"},                                         # which order line
+    "sku_id": STRING,                                                    # chosen product, "" if not said
+    "qty": {"type": "number"}})}})                                       # quantity, 0 if not said
+
+
+def open_lines(result, choices, quantities):
+    """List the order lines that still miss a product or a quantity."""
+    pending = []
+    for i, item in enumerate(result.get("items", [])):
+        if item["status"] == "unmatched":                                # nothing to ask about
+            continue
+        sku = item["sku_id"] if item["status"] == "matched" else choices.get(i)
+        qty = item.get("qty") or quantities.get(i)
+        if not sku or not qty:                                           # something is missing
+            pending.append({"line": i, "spoken": item["spoken_text"],
+                            "sku_id": sku or "", "candidates": item.get("candidates", []),
+                            "question": item.get("clarification_question", "")})
+    return pending
+
+
+def resolve_reply(client, reply, pending, catalog):
+    """Read the retailer's reply and return only answers that pass the checks."""
+    by_id = {c["sku_id"]: c for c in catalog}
+    options = [{**p, "candidates": [{"sku_id": s, "name": by_id[s]["name"]}
+                                    for s in (p["candidates"] or by_id)]} for p in pending]
+    system = (
+        "A retailer in India is answering questions about an order. The reply may mix languages.\n"
+        "For each line the reply clearly answers, return its line number, the sku_id chosen "
+        "from that line's candidates ('' if not said) and qty (0 if not said).\n"
+        "Leave out lines the reply does not answer. Never guess.\n\nOPEN LINES:\n"
+        + json.dumps(options, ensure_ascii=False))
+    resp = client.chat.completions(
+        model="sarvam-105b",
+        messages=[{"role": "system", "content": system},
+                  {"role": "user", "content": reply}],
+        temperature=0.0, max_tokens=1024, reasoning_effort=None,
+        response_format={"type": "json_schema", "json_schema": {
+            "name": "answers", "strict": True, "schema": ANSWERS}})
+    try:
+        answers = json.loads(resp.choices[0].message.content)["answers"]
+    except (TypeError, KeyError, json.JSONDecodeError):                  # empty or broken reply
+        raise ValueError("Could not understand the reply. Choose on screen instead.")
+    lines = {p["line"]: p for p in pending}
+    checked = []
+    for a in answers:
+        p = lines.get(a.get("line"))
+        if p is None:                                                    # not an open line
+            continue
+        allowed = p["candidates"] or list(by_id)
+        sku = a.get("sku_id") if not p["sku_id"] and a.get("sku_id") in allowed else ""
+        qty = a.get("qty") or 0
+        qty = int(qty) if qty >= 1 and qty == int(qty) else 0            # whole numbers only
+        if sku or qty:
+            checked.append({"line": p["line"], "sku_id": sku, "qty": qty})
+    return checked
+
+
 # ---------- Amounts and read-back ----------
 def estimate(qty, unit, product):
     """Price a line only when the spoken unit matches the catalog's priced unit."""
@@ -194,3 +257,63 @@ def speak(client, script):
         model="bulbul:v4-flash",
         speaker="shubh_hi_customer")                                     # v4 needs a persona id
     return base64.b64decode(resp.audios[0])                              # text -> audio bytes
+
+
+# ---------- Handwritten slips (Sarvam Vision through Document AI) ----------
+def read_slip(client, data, filename, language):
+    """Read a photo of an order slip and return its text."""
+    mime = "image/png" if filename.lower().endswith(".png") else "image/jpeg"   # file type
+    job = client.doc_ai.parse(                                           # start a reading job
+        file=[(filename, data, mime)], language=language,
+        output_format="md", content_type="handwritten")
+    deadline = time.time() + 180                                         # give up after 3 minutes
+    while True:
+        status = client.doc_ai.get_status(job_id=job.job_id).status      # ask how it is going
+        if status in ("completed", "partially_completed"):
+            break                                                        # finished
+        if status in ("failed", "rejected"):
+            raise ValueError("Sarvam could not read this slip.")
+        if time.time() > deadline:
+            raise ValueError("Reading the slip took too long. Try again.")
+        time.sleep(3)                                                    # wait, then check again
+    link = client.doc_ai.get_download_url(job_id=job.job_id)             # temporary download link
+    with urllib.request.urlopen(link.url, timeout=60) as response:
+        archive = zipfile.ZipFile(io.BytesIO(response.read()))           # open the ZIP in memory
+    text = "\n".join(archive.read(n).decode("utf-8")                     # join the Markdown files
+                     for n in archive.namelist() if n.endswith(".md")).strip()
+    if not text:
+        raise ValueError("No text was found on this slip.")
+    return text
+
+
+# ---------- Turn a model result plus the user's answers into an order ----------
+def review(result, catalog, choices, quantities):
+    """Return (table lines, confirmed rows, open questions, items not in the catalog)."""
+    by_id = {c["sku_id"]: c for c in catalog}                            # look up products
+    lines, rows, questions, unmatched = [], [], [], []
+    for i, item in enumerate(result.get("items", [])):
+        spoken, status = item["spoken_text"], item["status"]
+        if status == "unmatched":                                        # not sold by us
+            unmatched.append(spoken)
+            lines.append({"Item": spoken, "Qty": "-", "Status": "Not in catalog"})
+            continue
+        sku = item["sku_id"] if status == "matched" else choices.get(i)  # user picks if unsure
+        qty = item.get("qty") or 0                                       # 0 means not said
+        if qty <= 0:
+            qty = quantities.get(i)                                      # quantity typed by user
+        product = by_id.get(sku)
+        unit = item.get("unit") or (product["unit"] if product else "")
+        question = item.get("clarification_question") or f"{spoken}: kaunsa chahiye?"
+        if product is None:
+            state_text = "Clarify: " + question
+            questions.append(question)
+        elif not qty:
+            state_text = "Quantity needed"
+            questions.append(f"{spoken}: kitna chahiye?")
+        else:
+            state_text = "Matched"
+            rows.append({"SKU": sku, "Product": product["name"], "Qty": qty, "Unit": unit,
+                         "Est. Total (Rs)": estimate(qty, item.get("unit"), product)})
+        lines.append({"Item": product["name"] if product else spoken,
+                      "Qty": f"{qty:g} {unit}".strip() if qty else "?", "Status": state_text})
+    return lines, rows, questions, unmatched
