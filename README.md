@@ -64,8 +64,8 @@ OrderBol is a distributor copilot that attacks both at once:
 - **Credit control at the point of order** — every order is checked against the retailer's limit before it ships, so exposure is managed as it is created, not discovered at month-end.
 - **Automated, multilingual collection** — the retailer hears a payment request in their own language whenever an order is over limit, without the distributor making a call.
 
-The wedge is a small catalog and a handful of retailers; the moat is the order and credit
-history that accrues per retailer, which no generic ERP captures. The same loop extends to
+The wedge is a small catalog and a handful of retailers; with a database (next on the roadmap), the
+moat will be the order and credit history built up per retailer. The same loop extends to
 pharma, agri-inputs and hardware distribution, each with the same language-plus-credit problem.
 
 ## Languages
