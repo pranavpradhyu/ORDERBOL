@@ -1,4 +1,5 @@
 """OrderBol order desk. Run with: streamlit run app.py"""
+import datetime                                    # dates for the order history
 import os                                          # file extensions
 import re                                          # safe file names
 
@@ -36,8 +37,29 @@ def add_order(store, source, lang, text=None, data=None, filename=None):
 
 if "orders" not in state:                          # first visit: load the samples
     state.orders, state.next_id, state.active, state.sim = [], 0, None, 0
+    state.retailers = core.load_retailers()        # retailer ledger with credit limits
     for store, lang, message in reversed(SAMPLES):
         add_order(store, "text", lang, text=message)
+
+
+def retailer_of(order):
+    """The ledger record for this order's retailer, or None if they are new."""
+    return state.retailers.get(core.normalize_name(order["store"]))
+
+
+def order_amount(order):
+    """Priced value of the order as it currently stands (0 until it is processed)."""
+    if not order["result"]:
+        return 0
+    rows = core.review(order["result"], catalog, order["choices"], order["quantities"])[1]
+    return core.priced_total(rows)
+
+
+def credit_of(order):
+    """Credit assessment: the snapshot saved at approval, or a live check before that."""
+    if order.get("credit_snapshot"):               # frozen once the order is approved
+        return order["credit_snapshot"]
+    return core.credit_status(retailer_of(order), order_amount(order))
 
 
 def status_of(order):
@@ -107,6 +129,16 @@ with st.expander("Add a retailer order"):
         else:
             st.warning("Record, upload or type an order first.")
 
+with st.expander("Retailer credit ledger"):
+    ledger = []
+    for r in state.retailers.values():
+        limit, out = r["credit_limit"], r["outstanding"]
+        ledger.append({"Retailer": r["name"], "Credit limit (Rs)": limit,
+                       "Outstanding (Rs)": out, "Available (Rs)": limit - out,
+                       "Used %": round(100 * out / limit) if limit else 0})
+    st.dataframe(pd.DataFrame(ledger), hide_index=True, width="stretch")
+    st.caption("Approving an order adds its total to that retailer's outstanding balance.")
+
 use_denoise = st.checkbox("Reduce background noise in voice notes", value=False)
 feed, desk = st.columns([1, 2.6], gap="large")
 
@@ -121,8 +153,16 @@ with feed:
         with st.container(border=True):
             st.text(order["store"])
             st.caption(f"{icons[order['source']]} · {name}")
-            flag = " · CREDIT FLAG" if order["flag"] else ""
-            st.caption(f"**{status_of(order)}**{flag}")
+            badges = []
+            level = credit_of(order)["level"]
+            if level == "block":
+                badges.append("🚩 OVER LIMIT")
+            elif level == "new":
+                badges.append("🆕 NEW RETAILER")
+            if order["flag"]:
+                badges.append("CREDIT FLAG")
+            tail = (" · " + " · ".join(badges)) if badges else ""
+            st.caption(f"**{status_of(order)}**{tail}")
             if st.button("Open", key=f"open_{order['id']}", width="stretch",
                          type="primary" if order["id"] == state.active else "secondary"):
                 state.active = order["id"]
@@ -202,6 +242,8 @@ def workspace(order):
     if not result:
         return                                     # nothing else to show yet
 
+    cred = credit_of(order)                         # credit check, used by the read-back and panel below
+
     # ----- 2. Matched order table and ambiguity check -----
     with st.container(border=True):
         st.markdown("**2. Matched order and ambiguity check**")
@@ -234,22 +276,65 @@ def workspace(order):
         else:
             table_area.warning("No products were found.")
 
-        script = core.readback_script(rows, questions)
-        st.caption("Bulbul voice prompt")
+        script = core.readback_script(rows, questions, order["lang"], cred["level"])
+        st.caption(f"Bulbul voice prompt ({LANGUAGES.get(order['lang'], order['lang'])})")
         st.text(script or "Nothing to read yet.")
 
-    # ----- 3. Actions and export -----
+    # ----- 3. Retailer and credit -----
     with st.container(border=True):
-        st.markdown("**3. Actions and export**")
+        st.markdown("**3. Retailer and credit**")
+        retailer = retailer_of(order)
+        if retailer is None:
+            st.warning(f"{order['store']} is a new retailer - no credit history yet.")
+            st.caption("Approving opens a credit account with a default Rs 10,000 limit.")
+        else:
+            m = st.columns(4)
+            m[0].metric("Credit limit", f"Rs {cred['limit']:,.0f}")
+            m[1].metric("Outstanding", f"Rs {cred['outstanding']:,.0f}")
+            m[2].metric("This order", f"Rs {cred['amount']:,.0f}")
+            m[3].metric("After approval", f"Rs {cred['new_balance']:,.0f}")
+            if cred["level"] == "block":
+                st.error("⚠ " + cred["message"] + " — needs owner review before approval.")
+            elif cred["level"] == "warn":
+                st.warning(cred["message"])
+            else:
+                st.success(cred["message"])
+            if retailer.get("history"):
+                st.caption("Recent orders")
+                for h in retailer["history"][:3]:
+                    st.caption(f"{h['date']} · Rs {h['total']:,.0f} · {h['items']}")
+            if retailer.get("reorder") and not order["confirmed"]:
+                if st.button("Reorder usual items", key=f"reorder_{oid}"):
+                    add_order(order["store"], "text", order["lang"], text=retailer["reorder"])
+                    st.rerun()
+
+    # ----- 4. Actions and export -----
+    with st.container(border=True):
+        st.markdown("**4. Actions and export**")
         c1, c2, c3 = st.columns(3)
         if c1.button("Read back via Bulbul", key=f"say_{oid}", disabled=not script, width="stretch"):
             try:
                 with st.spinner("Generating audio..."):
-                    order["voice"] = (script, core.speak(core.get_client(), script))
+                    order["voice"] = (script, core.speak(core.get_client(), script, order["lang"]))
             except Exception as e:
                 st.error(f"Read-back failed: {e}")
-        if c2.button("Approve order", key=f"ok_{oid}", type="primary", width="stretch",
+        approve_label = "Approve (over limit)" if cred["level"] == "block" else "Approve order"
+        if c2.button(approve_label, key=f"ok_{oid}", type="primary", width="stretch",
                      disabled=bool(questions) or not rows or order["confirmed"]):
+            amt = order_amount(order)                              # value being committed
+            retailer = retailer_of(order)
+            key = core.normalize_name(order["store"])
+            if retailer is None:                                  # first order from a new retailer
+                retailer = {"name": order["store"], "credit_limit": 10000,
+                            "outstanding": 0, "reorder": "", "history": []}
+                state.retailers[key] = retailer
+            snapshot = core.credit_status(retailer, amt)          # record the state at approval
+            items_text = ", ".join(f"{x['Qty']:g} {x['Unit']} {x['Product']}" for x in rows)
+            retailer["outstanding"] = snapshot["new_balance"]     # add this order to the balance
+            retailer["history"].insert(0, {"date": datetime.date.today().isoformat(),
+                                           "total": amt, "items": items_text})
+            retailer["reorder"] = items_text or retailer.get("reorder", "")
+            order["credit_snapshot"] = snapshot                   # freeze the assessment
             order["confirmed"] = True
             st.rerun()
         if c3.button("Remove credit flag" if order["flag"] else "Flag credit / review",
@@ -281,4 +366,5 @@ with desk:
 counts[0].metric("Pending", sum(not o["confirmed"] for o in state.orders))
 counts[1].metric("Needs clarification",
                  sum(open_questions(o) and not o["confirmed"] for o in state.orders))
-counts[2].metric("Credit flags", sum(o["flag"] for o in state.orders))
+counts[2].metric("Credit flags",
+                 sum(o["flag"] or credit_of(o)["level"] == "block" for o in state.orders))

@@ -3,6 +3,7 @@ import base64                                    # decode the audio Bulbul sends
 import io                                        # build WAV files in memory
 import json                                      # read the catalog and the model's JSON
 import os                                        # environment variables and file paths
+import re                                        # normalise retailer names
 import subprocess                                # run ffmpeg
 import tempfile                                  # short-lived copy of the uploaded audio
 import time                                      # wait between slip-reading status checks
@@ -43,6 +44,45 @@ def keyterms(catalog):
     terms = [c["brand"] for c in catalog]                                # brands first
     terms += [a for c in catalog for a in c["aliases"]]                  # then every alias
     return list(dict.fromkeys(terms))[:50]                               # drop repeats, keep order
+
+
+# ---------- Retailers and credit (Phase 3) ----------
+def normalize_name(name):
+    """A retailer key that ignores case and extra spaces, so 'Gupta & Sons ' matches 'gupta & sons'."""
+    return re.sub(r"\s+", " ", (name or "").strip().lower())
+
+
+def load_retailers():
+    """Read retailers.json and key each retailer by its normalised name."""
+    with open(os.path.join(HERE, "retailers.json"), encoding="utf-8") as f:
+        data = json.load(f)                                               # list of retailer dicts
+    return {normalize_name(r["name"]): r for r in data}                   # keyed for fast lookup
+
+
+def priced_total(rows):
+    """Sum the estimated line totals, ignoring lines we could not price."""
+    return sum(r["Est. Total (Rs)"] or 0 for r in rows)                   # None (unpriced) counts as 0
+
+
+def credit_status(retailer, amount):
+    """Judge whether an order of this amount fits the retailer's remaining credit."""
+    if retailer is None:                                                  # never ordered before
+        return {"level": "new", "message": "New retailer - no credit history",
+                "limit": 0, "outstanding": 0, "available": 0,
+                "amount": amount, "new_balance": amount}
+    limit = retailer.get("credit_limit", 0)                              # agreed credit ceiling
+    outstanding = retailer.get("outstanding", 0)                         # unpaid balance so far
+    available = limit - outstanding                                      # room left before this order
+    new_balance = outstanding + amount                                   # balance if this order is approved
+    if new_balance > limit:                                              # would cross the ceiling
+        level, message = "block", f"Over credit limit by Rs {new_balance - limit:,.0f}"
+    elif limit and new_balance > 0.9 * limit:                           # inside the last 10%
+        level, message = "warn", "Near credit limit (over 90% used)"
+    else:
+        level, message = "ok", "Within credit limit"
+    return {"level": level, "message": message, "limit": limit,
+            "outstanding": outstanding, "available": available,
+            "amount": amount, "new_balance": new_balance}
 
 
 # ---------- Audio ----------
@@ -141,23 +181,26 @@ def extract_order(client, text, catalog):
         "Not in the catalog: status 'unmatched' with a short question.\n"
         "Use qty 0 if no quantity was said. Write unit in lowercase English letters, "
         "or '' if none was said.\n\nCATALOG:\n" + json.dumps(catalog, ensure_ascii=False))
-    resp = client.chat.completions(
-        model="sarvam-105b",
-        messages=[{"role": "system", "content": system},
-                  {"role": "user", "content": text}],
-        temperature=0.0,                                                 # consistent output
-        max_tokens=2048,
-        reasoning_effort=None,                                         # no thinking tokens
-        response_format={"type": "json_schema", "json_schema": {
-            "name": "order", "strict": True, "schema": SCHEMA}})
-    choice = resp.choices[0]
-    content = choice.message.content
-    if not content:                                                      # the crash seen in v3
-        raise ValueError(f"The model returned nothing ({choice.finish_reason}). Try again.")
-    try:
-        result = json.loads(content)
-    except json.JSONDecodeError:                                         # cut-off or malformed reply
-        raise ValueError("The model's reply was not valid JSON. Try again.")
+    problem = ""
+    for attempt in range(3):                                             # a bad reply is often a one-off
+        resp = client.chat.completions(
+            model="sarvam-105b",
+            messages=[{"role": "system", "content": system},
+                      {"role": "user", "content": text}],
+            temperature=0.0 if attempt == 0 else 0.2,                    # vary slightly on a retry
+            max_tokens=4096,                                             # room so the JSON is not cut off
+            reasoning_effort=None,                                       # no thinking tokens
+            response_format={"type": "json_schema", "json_schema": {
+                "name": "order", "strict": True, "schema": SCHEMA}})
+        choice = resp.choices[0]
+        content = choice.message.content or ""
+        try:                                                             # ignore anything around the {...}
+            result = json.loads(content[content.index("{"):content.rindex("}") + 1])
+            break                                                        # good reply
+        except ValueError:                                               # empty, cut-off or malformed
+            problem = choice.finish_reason
+    else:                                                                # all three attempts failed
+        raise ValueError(f"The model did not return a readable order ({problem}). Try again.")
     result["raw_input"] = text                                           # our copy, not the model's
     known = {c["sku_id"] for c in catalog}                               # real SKU ids
     for item in result.get("items", []):
@@ -227,7 +270,7 @@ def resolve_reply(client, reply, pending, catalog):
     return checked
 
 
-# ---------- Amounts and read-back ----------
+# ---------- Amounts and read-back (Phase 3: multilingual + credit-aware) ----------
 def estimate(qty, unit, product):
     """Price a line only when the spoken unit matches the catalog's priced unit."""
     spoken = (unit or "").lower().rstrip("s")                            # "packets" -> "packet"
@@ -236,26 +279,59 @@ def estimate(qty, unit, product):
     return qty * product["price_per_unit"]
 
 
-def readback_script(rows, questions):
-    """Hinglish confirmation that lists only confirmed lines."""
+READBACK_TEMPLATES = {                                                   # one voice per order language
+    "hi-IN": {"order": "Aapka order: {items}.",
+              "questions": "Kuch sawaal hain: {qs}",
+              "confirm": "Kya yeh order confirm kar dein? Haan ya na batayein.",
+              "hold": "Yeh order aapki udhaar limit se zyada hai, isliye confirm karne se pehle payment karna hoga.",
+              "speaker": "shubh_hi_customer"},
+    "en-IN": {"order": "We have noted your order: {items}.",
+              "questions": "Quick clarification needed: {qs}",
+              "confirm": "Please say yes or no to confirm this order.",
+              "hold": "This order is above your credit limit, so a payment is needed before we can confirm it.",
+              "speaker": "simran_en_customer"},
+    "ta-IN": {"order": "Ungal order: {items}.",
+              "questions": "Oru chinna kelvi: {qs}",
+              "confirm": "Indha order confirm pannalama? Aam illai endru sollunga.",
+              "hold": "Indha order ungal credit limit-ai thaandugirathu, confirm pannaradhukku munnaadi payment pannunga.",
+              "speaker": "shubh_enhi_ads"},
+    "kn-IN": {"order": "Nimma order: {items}.",
+              "questions": "Ondu sanna prashne: {qs}",
+              "confirm": "Ee order confirm madona? Howdu athava illa heli.",
+              "hold": "Ee order nimma credit limit miri ide, confirm maaduva munna payment madabeku.",
+              "speaker": "shubh_enhi_ads"},
+    "mr-IN": {"order": "Tumchi order: {items}.",
+              "questions": "Ek chhota prashna aahe: {qs}",
+              "confirm": "Hi order confirm karaychi ka? Ho kinva nahi sanga.",
+              "hold": "Hi order tumchya credit limit baher aahe, confirm karnyaaadhi payment karaava laagel.",
+              "speaker": "shubh_hi_customer"},
+}
+
+
+def readback_script(rows, questions, lang="hi-IN", credit_level="ok"):
+    """Confirmation in the retailer's own language; asks for payment when the order is over the credit limit."""
+    tpl = READBACK_TEMPLATES.get(lang, READBACK_TEMPLATES["hi-IN"])       # fall back to Hindi
     parts = []
     if rows:
-        parts.append("Aapka order: " + ", ".join(
-            f"{r['Qty']:g} {r['Unit']} {r['Product']}" for r in rows) + ".")
+        summary = ", ".join(f"{r['Qty']:g} {r['Unit']} {r['Product']}" for r in rows)
+        parts.append(tpl["order"].format(items=summary))                 # read back the confirmed lines
     if questions:
-        parts.append("Kuch sawaal hain: " + " ".join(questions))
+        parts.append(tpl["questions"].format(qs=" ".join(questions)))    # something still unclear
+    elif credit_level == "block":
+        parts.append(tpl["hold"])                                        # over limit: ask for payment first
     elif rows:
-        parts.append("Kya yeh order confirm kar dein? Haan ya na batayein.")
+        parts.append(tpl["confirm"])                                     # clear: ask to confirm
     return " ".join(parts)
 
 
-def speak(client, script):
-    """Turn the script into WAV audio with Bulbul."""
+def speak(client, script, lang="hi-IN"):
+    """Turn the script into WAV audio with Bulbul v4 Flash, in the order's language."""
+    tpl = READBACK_TEMPLATES.get(lang, READBACK_TEMPLATES["hi-IN"])       # matching persona voice
     resp = client.text_to_speech.convert(
         text=script[:2500],                                              # REST character limit
-        language_code="hi-IN",
+        language_code=lang if lang in READBACK_TEMPLATES else "hi-IN",   # drives text normalisation
         model="bulbul:v4-flash",
-        speaker="shubh_hi_customer")                                     # v4 needs a persona id
+        speaker=tpl["speaker"])                                          # v4 needs a persona id
     return base64.b64decode(resp.audios[0])                              # text -> audio bytes
 
 
