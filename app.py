@@ -191,6 +191,20 @@ with st.expander("Add a retailer order"):
             st.warning("Record, upload or type an order first.")
 
 # ---------- Retailer credit ledger & live payment collection ----------
+with st.expander("Your business name & UPI ID (used on invoices and pay QRs)"):
+    st.text_input("Business name", value="OrderBol Distributors", key="biz_name")
+    typed = st.text_input("Your UPI ID", key="biz_upi", placeholder="yourname@bank").strip()
+    if not typed:
+        st.caption("Blank: pay QRs use a demo ID. Don't send money to it.")
+    elif not core.valid_upi_id(typed):
+        st.error("That doesn't look like a UPI ID (name@bank). No pay QR will be made until it is fixed.")
+    else:
+        st.caption(f"Pay QRs will pay **{typed}**. Scan one and check the name your UPI app shows before sharing.")
+vpa = typed or core.DEMO_VPA
+if not core.valid_upi_id(vpa):
+    vpa = None
+pays_to = f"Pays to {vpa}." if typed else "Demo UPI ID - don't pay."
+
 with st.expander("Retailer credit ledger & udhaar collection"):
     ledger = []
     overdue_total = 0
@@ -240,8 +254,7 @@ with st.expander("Retailer credit ledger & udhaar collection"):
     if not overdue_book:
         st.caption("No retailer is overdue (31+ days). Reminders appear here once udhaar ages past 30 days.")
     else:
-        biz = st.text_input("Your business name (used in the reminder)", value="OrderBol Distributors",
-                            key="biz_name")
+        biz = state.get("biz_name", "OrderBol Distributors")
         rc1, rc2, rc3 = st.columns([2, 1.5, 1])
         rem_key = rc1.selectbox(
             "Remind retailer", list(overdue_book),
@@ -285,14 +298,14 @@ with st.expander("Retailer credit ledger & udhaar collection"):
                 st.audio(rec["audio"], format="audio/wav")
             elif rec["lang"] not in core.READBACK_TEMPLATES:
                 st.caption("Bulbul has no voice for this language yet — text reminder only.")
-            if rec.get("due"):                                           # 1-tap UPI pay QR for the full balance
+            if rec.get("due") and vpa:                                   # 1-tap UPI pay QR for the full balance
                 ref = re.sub(r"[^a-z0-9]", "", core.normalize_name(rem_key))[:12]   # alphanumeric tr, UPI-safe
-                link = core.upi_link(rec["due"], rec.get("biz", "Distributor"), note="OrderBol dues",
+                link = core.upi_link(rec["due"], rec.get("biz", "Distributor"), vpa=vpa, note="OrderBol dues",
                                      tr=f"OB{ref}")
                 qcol, tcol = st.columns([1, 3])
                 qcol.image(core.upi_qr_png(link), width=150)
                 tcol.caption(f"Scan to pay **full balance Rs {rec['due']:,}** (GPay / PhonePe / Paytm). "
-                             f"Demo VPA — a live deployment uses the distributor's own.")
+                             f"{pays_to}")
                 tcol.code(link, language=None)
 
 # ---------- Approved orders & bulk ERP / Tally export ----------
@@ -653,12 +666,12 @@ def workspace(order):
             payee = state.get("biz_name", "OrderBol Distributors")
             with st.expander("GST proforma invoice"):
                 st.code(core.proforma_invoice(order["store"], rows, core.today_ist().isoformat(),
-                                              by_id, oid, payee=payee), language=None)
-                if grand > 0:                                            # pay-the-invoice UPI QR
-                    pay = core.upi_link(grand, payee, note=f"OB-{oid}", tr=f"OB{oid}")
+                                              by_id, oid, payee=payee, vpa=vpa), language=None)
+                if grand > 0 and vpa:                                    # pay-the-invoice UPI QR
+                    pay = core.upi_link(grand, payee, vpa=vpa, note=f"OB-{oid}", tr=f"OB{oid}")
                     qc, tc = st.columns([1, 3])
                     qc.image(core.upi_qr_png(pay), width=150)
-                    tc.caption(f"Scan to pay this invoice — **Rs {grand:,.0f}**. Demo VPA.")
+                    tc.caption(f"Scan to pay this invoice — **Rs {grand:,.0f}**. {pays_to}")
         if can_message:
             with st.expander("Translate this message to any language (Sarvam Translate)"):
                 tlangs = list(core.TRANSLATE_LANGUAGES)
@@ -722,7 +735,8 @@ def workspace(order):
             d4.download_button(
                 "Download GST proforma invoice (TXT)",
                 core.proforma_invoice(order["store"], rows, core.today_ist().isoformat(), by_id, oid,
-                                      payee=state.get("biz_name", "OrderBol Distributors")).encode("utf-8"),
+                                      payee=state.get("biz_name", "OrderBol Distributors"),
+                                      vpa=vpa).encode("utf-8"),
                 f"{safe}_{oid}_invoice.txt",
                 "text/plain",
                 key=f"inv_{oid}",

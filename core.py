@@ -675,6 +675,14 @@ def collection_reminder(store, aging, outstanding, biz="your distributor", oldes
     return " ".join(lines)
 
 
+DEMO_VPA = "orderbol@demoupi"
+
+
+def valid_upi_id(text):
+    """Shape check only (name@handle). It cannot tell whether the ID exists or who owns it."""
+    return bool(re.fullmatch(r"[A-Za-z0-9._-]{2,}@[A-Za-z][A-Za-z0-9.-]+", text or ""))
+
+
 def upi_link(amount, payee_name, vpa="orderbol@demoupi", note="OrderBol dues", tr=None):
     """Build a standard UPI deep link (upi://pay). The VPA here is a demo placeholder;
     a real deployment uses the distributor's own verified VPA. Scanning it pre-fills the
@@ -682,7 +690,7 @@ def upi_link(amount, payee_name, vpa="orderbol@demoupi", note="OrderBol dues", t
     `tr` adds a unique transaction reference, which helps reconcile the payment back to the invoice."""
     from urllib.parse import quote
     amt = f"{round(amount or 0, 2):.2f}"
-    link = (f"upi://pay?pa={quote(vpa)}&pn={quote(payee_name or 'Distributor')}"
+    link = (f"upi://pay?pa={quote(vpa, safe='@')}&pn={quote(payee_name or 'Distributor')}"
             f"&am={amt}&cu=INR&tn={quote(note)}")
     if tr:
         link += f"&tr={quote(str(tr))}"
@@ -759,7 +767,7 @@ def proforma_invoice(store, rows, date, by_id, order_id=None, payee=None, vpa="o
             f"{'GST':<34}{'':>8}{gst_total:>10,.2f}",
             f"{'GRAND TOTAL (Rs)':<34}{'':>8}{grand:>10,.2f}",
             "=" * 62]
-    if grand > 0:                                                        # 1-tap UPI pay link for the exact total
+    if grand > 0 and vpa:                                               # 1-tap UPI pay link for the exact total
         ref = re.sub(r"[^A-Za-z0-9]", "", num)
         out.append(f"Pay Rs {grand:,.0f}: {upi_link(grand, payee or 'Distributor', vpa, note=num, tr=ref)}")
     out.append("Proforma only - not a tax invoice. GST shown SKU-wise.")
