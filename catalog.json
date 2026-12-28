@@ -6,12 +6,17 @@
     "pack_size": "5-rupee pack",
     "unit": "peti",
     "price_per_unit": 240,
+    "cost_per_unit": 225,
+    "gst_rate": 5,
     "aliases": [
       "parle-g",
       "parle g",
       "parle",
       "parle biscuit",
-      "parle 5"
+      "parle 5",
+      "biscoth",
+      "biskut",
+      "biscuit"
     ]
   },
   {
@@ -21,12 +26,17 @@
     "pack_size": "20-rupee pack",
     "unit": "peti",
     "price_per_unit": 480,
+    "cost_per_unit": 450,
+    "gst_rate": 5,
     "aliases": [
       "parle-g",
       "parle g",
       "parle",
       "parle 20",
-      "parle bada"
+      "parle bada",
+      "biscoth",
+      "biskut",
+      "biscuit"
     ]
   },
   {
@@ -36,11 +46,16 @@
     "pack_size": "1kg",
     "unit": "packet",
     "price_per_unit": 140,
+    "cost_per_unit": 131,
+    "gst_rate": 18,
     "aliases": [
       "surf",
       "surf excel",
       "surf 1kg",
-      "saraf"
+      "saraf",
+      "srf",
+      "srf excel",
+      "washing powder"
     ]
   },
   {
@@ -50,11 +65,17 @@
     "pack_size": "15L",
     "unit": "tin",
     "price_per_unit": 2150,
+    "cost_per_unit": 2065,
+    "gst_rate": 5,
     "aliases": [
       "fortune",
       "fortune oil",
       "fortune sunlite",
-      "oil tin"
+      "oil tin",
+      "partune",
+      "fortune oail",
+      "partune oail",
+      "tel"
     ]
   },
   {
@@ -64,10 +85,14 @@
     "pack_size": "70g",
     "unit": "box",
     "price_per_unit": 840,
+    "cost_per_unit": 798,
+    "gst_rate": 5,
     "aliases": [
       "maggi",
       "maggie",
-      "noodles"
+      "magi",
+      "noodles",
+      "meggi"
     ]
   },
   {
@@ -77,11 +102,14 @@
     "pack_size": "1kg",
     "unit": "bag",
     "price_per_unit": 720,
+    "cost_per_unit": 690,
+    "gst_rate": 0,
     "aliases": [
       "tata salt",
       "namak",
       "tata namak",
-      "salt"
+      "salt",
+      "uppu"
     ]
   },
   {
@@ -91,10 +119,14 @@
     "pack_size": "100g",
     "unit": "dozen",
     "price_per_unit": 660,
+    "cost_per_unit": 620,
+    "gst_rate": 5,
     "aliases": [
       "colgate",
       "paste",
-      "colgate 100g"
+      "colgate 100g",
+      "toothpaste",
+      "kolget"
     ]
   },
   {
@@ -104,10 +136,14 @@
     "pack_size": "75g",
     "unit": "dozen",
     "price_per_unit": 420,
+    "cost_per_unit": 395,
+    "gst_rate": 5,
     "aliases": [
       "dettol",
       "dettol soap",
-      "dettol sabun"
+      "dettol sabun",
+      "shabun",
+      "detol"
     ]
   }
 ]

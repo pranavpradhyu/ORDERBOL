@@ -2,10 +2,11 @@
 
 **Live demo:** https://orderbol.onrender.com
 
-Order intake for Indian distributors. Retailers send orders the way they already do — a
-code-mixed voice note, a quick text, or a photo of a handwritten slip — and OrderBol turns
-each one into a clean, catalog-matched order sheet, asking for clarification instead of
-guessing when a product or quantity is unclear.
+Order intake and *udhaar* credit copilot for Indian FMCG distributors. Retailers send orders
+the way they already do — a code-mixed voice note, a quick text, or a photo of a handwritten
+slip — and OrderBol turns each one into a clean, catalog-matched order sheet, checks credit
+limits before dispatch, speaks back in the retailer's own language, and exports directly to
+CSV or TallyPrime XML.
 
 Built for the Sarvam AI Year-End Hackathon (Dec 2026).
 
@@ -14,71 +15,79 @@ Built for the Sarvam AI Year-End Hackathon (Dec 2026).
 Distributors in FMCG, pharma and hardware take most retailer orders as WhatsApp voice notes,
 phone calls and photos of handwritten slips, usually in a mix of Hindi, Tamil, Kannada or
 Marathi with English brand names. Someone has to replay each one and retype it into Tally or
-Excel. It is slow, and ambiguous items — which pack size, how many — cause costly errors.
+Excel. It is slow, ambiguous items cause costly wrong-pack dispatches, and informal credit
+(*udhaar*) quietly piles up until month-end.
 
 ## What it does
 
 1. Accepts a voice note, a typed message, or a photo of a handwritten slip
 2. Transcribes or reads it, keeping mixed-language text intact
-3. Extracts the ordered items and matches each to the distributor's catalog
-4. Flags anything ambiguous and asks a short clarifying question — it never guesses a pack size
-5. Takes the retailer's spoken or typed answer and updates the order
-6. Checks the order against the retailer's credit limit and outstanding balance, flagging any that would cross it
-7. Reads the order back to the retailer in their own language — and when the order is over the credit limit, the read-back asks for payment before confirming
-8. Exports the approved order as a CSV order sheet, and posts its value to the retailer's running balance
+3. Extracts ordered items with phonetic typo tolerance (`srf excel`, `partune oail`, `biscoth`) and matches them to the catalog
+4. Flags ambiguous items and asks a short clarifying question — a deterministic guard in code refuses to keep any pack-size guess, so it never ships the wrong pack — and shows available catalog items when something is not stocked
+5. Learns each retailer's usual pack-size preferences over time so repeat orders skip the clarification (a learned pack is honoured and not re-questioned)
+6. Checks the order against the retailer's credit limit and outstanding balance, flagging over-limit orders and letting staff log incoming UPI/cash payments inline to clear holds
+7. Reads the order back in the retailer's own language via Bulbul v4 Flash (including an over-limit payment prompt) and generates a copy-ready WhatsApp confirmation — also in the retailer's own language
+8. Prices each order with its GST slab, generates a GST proforma invoice and a warehouse dispatch note, and shows the distributor's gross margin on the order
+9. Exports single or bulk approved orders as CSV or TallyPrime-compatible Sales Order XML, and tracks total receivables and approved margin across all retailers
+10. Ages receivables into 0-30 / 31-60 / 60+ day buckets and clears the oldest udhaar first (FIFO) when a payment is logged, so overdue balances are visible at a glance
+11. Suggests basket-lift add-ons — items the retailer usually buys but left out this time — to raise the average order value
+12. Rolls up an end-of-day summary: orders booked, order value, GST on the day's orders, and payments collected
+13. **Collection desk:** for any retailer whose udhaar is overdue (31+ days), generates a courteous payment reminder, translates it into the retailer's language (Sarvam Translate) and voices it (Bulbul), and attaches a **1-tap UPI pay QR** for the exact dues — the "get paid" counterpart to taking the order
+14. **1-tap UPI payment:** both the collection reminder and the GST proforma invoice carry a `upi://pay` QR / link pre-filled with the exact amount, so the retailer pays in GPay/PhonePe/Paytm — the replacement for the retired P2P collect request (demo VPA; a live deployment uses the distributor's own)
+15. **Industry mode switcher:** the same engine runs on three sample catalogs — FMCG / Kirana, Pharma stockist (Crocin 500 vs 650 strength guard), and Hardware & electricals (Finolex 1.5 vs 2.5 sqmm wire, CPVC vs PVC pipe guard) — showing it is a horizontal order-and-collection engine, not a single-catalog kirana demo
+
+Note: the pharma/hardware catalogs are small samples to prove the engine is catalog-agnostic; batch/expiry tracking, free-goods scheme math and part-number lookup are future per-vertical config, not yet built. Voice cloning (owner-voice reminders) was considered but left out — the Instant Voice Cloning API wasn't verified against a live key, so it isn't wired in.
+
+## Languages
+
+Order replies, clarification questions and voice read-back are available in 10 Indian languages plus English
+(the languages Bulbul v4 Flash speaks). Bengali, Telugu, Gujarati, Malayalam, Punjabi and Odia use native
+script; Hindi, Tamil, Kannada and Marathi are currently written in English letters. For the **written**
+confirmation, Sarvam Translate extends reach to all 22 Indian languages plus English on demand.
+
+The hand-written template wording has not yet been reviewed by native speakers, and the added voices have not
+yet been tested against the live API; if a voice persona is rejected, read-back falls back to the default voice.
+Receivables aging and the end-of-day totals use India time (Asia/Kolkata), not the server's UTC clock.
 
 ## Sarvam AI products used
 
 | Product | Role in OrderBol |
 |---|---|
 | **Saaras v4** | Speech-to-text for code-mixed voice notes (`codemix` mode) |
-| **Sarvam-105B** | Order extraction, catalog matching and clarification questions |
+| **Sarvam-105B** | Typo-resilient order extraction, catalog matching, clarification & reply resolution |
 | **Document AI** (Sarvam Vision) | Reading photos of handwritten order slips |
-| **Bulbul v4 Flash** | Voice read-back in the retailer's own language (Hindi, English, Tamil, Kannada, Marathi), including a credit-hold payment prompt |
+| **Bulbul v4 Flash** | Native-language voice read-back (Hindi, Bengali, Telugu, Marathi, Tamil, Gujarati, Kannada, Malayalam, Punjabi, Odia, English) with `enable_preprocessing=True` and credit-hold payment prompts |
+| **Sarvam Translate** (`sarvam-translate:v1`) | On-demand translation of the confirmation/payment message into any of 22 Indian languages + English, so the written reach goes beyond the 10 languages Bulbul can speak |
 
-## Retailer credit ledger
+## What we fixed from the Stranger Test (Day 4)
 
-Each retailer carries a credit limit and an outstanding balance. Before an order is approved,
-OrderBol shows the limit, the current balance and what it would become, and flags any order
-that would push the retailer over their limit for owner review. Approving an order posts its
-value to the balance and records it in the retailer's order history, so repeat orders and
-credit exposure build up over time. Credit discipline is the number-one working-capital
-problem for Indian distributors, who extend informal credit (*udhaar*) to every retailer.
+- **Catalog guidance on unmatched items:** When a first-time tester ordered items outside the catalog (milk, chocolates), the app now lists available catalog SKUs and prices inline, plus shows stocked brands in the order intake form.
+- **Phonetic typo resilience:** Added common Indian phonetic spelling aliases (`partune`, `oail`, `srf`, `biscoth`, `shabun`) and tuned the extraction prompt.
+- **Clearer clarification UX:** Added an inline hint explaining that users can either speak/type an answer or pick directly from the dropdown.
 
-The ledger and the voice read-back work together: when an order would cross the limit, the
-Bulbul read-back automatically tells the retailer — in their own language — that a payment is
-needed before the order can ship. That turns a routine confirmation call into automated,
-multilingual credit collection.
+## Reliability
 
-## Why this matters (business case)
+- **Order extraction retries:** The model is asked up to three times for valid JSON (with more output room), so an occasional malformed reply no longer fails an order in front of the user.
+- **Deterministic pack-size guard:** Pack-size resolution does not rely on the prompt alone — a code check re-derives, from the catalog, whether the retailer actually named a pack. A pack they named always wins (even over the model's guess); if they named none, a saved preference fills the gap; if there is nothing to go on, it forces a clarification rather than guessing.
+- **One figure for money:** Credit exposure, receivables, the approval balance, and every collection message (WhatsApp, voice read-back, dispatch note) use the same GST-inclusive payable, so the amount asked for never under- or over-states what the retailer actually owes.
 
-Indian FMCG distribution runs on two things that software rarely handles together: orders in
-many spoken languages, and a web of informal credit. A single distributor serves hundreds of
-retailers, takes orders by voice and paper, and carries lakhs of rupees in *udhaar* at any
-time. Order-entry errors cost margin; over-extended credit ties up the cash the business runs
-on.
+## Business case & moat
 
-OrderBol is a distributor copilot that attacks both at once:
+Voice and WhatsApp order intake for Indian distributors is a crowded space, and udhaar reminders are common in ledger apps (OkCredit, Khatabook) and receivables tools (CredFlow). But most WhatsApp order desks stop at Hindi, English and Hinglish, and the heavy brand-side DMS suites are built for manufacturers, not the small distributor. OrderBol's focus is the gap between them: code-mixed intake (voice, text, handwritten slip) *and* spoken payment reminders across regional languages — Tamil, Kannada, Telugu, Malayalam, Bengali, Odia and more — with each order credit-checked before a person approves it, and a deterministic guard that asks about an unclear pack size instead of guessing. The vernacular depth and the human-in-the-loop are the wedge; the lasting moat would come later from two-way Tally/Marg sync, live WhatsApp Business API intake, and compounding per-retailer history.
 
-- **Faster, cleaner order capture** — voice, text and handwritten slips in five languages become catalog-matched order sheets, with clarification instead of guesswork.
-- **Credit control at the point of order** — every order is checked against the retailer's limit before it ships, so exposure is managed as it is created, not discovered at month-end.
-- **Automated, multilingual collection** — the retailer hears a payment request in their own language whenever an order is over limit, without the distributor making a call.
+- **Wedge:** Zero behavior change for kirana stores — they keep sending voice notes, texts, and paper slips in their own language.
+- **Get-paid loop:** The collection desk turns the aging ledger into action — a reminder for each overdue retailer, translated and voiced in their language, ready to forward on WhatsApp.
+- **Working-capital protection:** Credit checks at the point of order + inline payment logging + automated multilingual payment prompts protect distributor cash flow, with total receivables and 0-30 / 31-60 / 60+ day aging tracked across all retailers and oldest-first (FIFO) payment settlement.
+- **Order-value growth:** Basket-lift suggestions surface the items a retailer usually buys but skipped this time, and a one-tap reorder of their usual list, both nudging average order value up.
+- **Daily control:** An end-of-day summary gives the distributor orders booked, value, GST, and cash collected in one view.
+- **Margin visibility:** Every order shows the distributor's gross margin, so the desk can see profitability per order and in aggregate — not just top-line value.
+- **GST-ready billing:** SKU-wise GST slabs (the post-22-September-2025 GST 2.0 rates) produce a proforma invoice out of the box, matching how Indian B2B distribution actually bills.
+- **Workflow fit:** Bulk CSV, GST proforma invoices, dispatch notes and TallyPrime Sales Order XML exports plug straight into existing Indian distributor accounting and warehouse setups.
+- **Compounding moat:** Per-retailer alias preferences, order history, and credit behavior accrue with every order.
 
-The wedge is a small catalog and a handful of retailers; with a database (next on the roadmap), the
-moat will be the order and credit history built up per retailer. The same loop extends to
-pharma, agri-inputs and hardware distribution, each with the same language-plus-credit problem.
-
-## Languages
-
-Handles orders in Hindi, Tamil, Kannada, Marathi and English, including code-mixed speech
-(Hinglish, Tanglish). The order desk can be filtered by language, and the Bulbul read-back is
-generated in the retailer's own language with a matching persona voice, so the confirmation
-the retailer hears is in the language they ordered in.
-
-## Tech stack
-
-Python, Streamlit, and the Sarvam AI Python SDK. Audio is decoded and cleaned with ffmpeg,
-noisereduce and scipy. Deployed on Render.
+> Notes on the accounting exports:
+> - The TallyPrime XML imports as Sales Order vouchers and now carries a per-line rate and a balancing `Output GST` ledger, so the voucher totals tie out. The stock items and ledgers must already exist in the company file (standard Tally import behaviour), and a real filing would split GST into CGST/SGST/IGST.
+> - The GST proforma is an order-stage document, not a filed tax invoice. GST rates are the GST 2.0 slabs effective 22 September 2025; the exact slab for a SKU depends on its HSN code, so verify against current CBIC notifications before real-world billing.
 
 ## Run locally
 
@@ -97,42 +106,26 @@ SARVAM_API_KEY=your_key_here
 Then verify the key and start the app:
 
 ```bash
-python test_key.py             # prints a Hindi greeting if the key works
+python test_key.py
 streamlit run app.py
 ```
 
 Open http://localhost:8501.
 
-A command-line version is available for quick tests:
+Command-line quick test:
 
 ```bash
 python phase1_pipeline.py --text "3 box maggi aur 2 bag tata namak"
 ```
 
-## How to use the desk
-
-Open a sample order and press **Process order**, or add your own via **Add a retailer order**
-(record, upload audio, slip photo, or text). Answer any clarification prompts, play the voice
-read-back, approve the order, then download the CSV.
-
 ## Project layout
 
 | File | Purpose |
 |---|---|
-| `app.py` | Streamlit order desk (feed, workspace, credit panel, actions) |
-| `core.py` | Order logic: audio, transcription, extraction, credit check, read-back, slip reading |
+| `app.py` | Streamlit order desk (feed, workspace, credit ledger + aging, payment collection, basket-lift, GST/margin, end-of-day summary, Tally/CSV/invoice/dispatch export, business KPIs) |
+| `core.py` | Order logic: audio, transcription, extraction + retry, pack-size guard, credit check, receivables aging + FIFO payments, upsell, GST invoice & margin, Tally XML, dispatch note, WhatsApp reply, read-back, slip reading |
 | `phase1_pipeline.py` | Command-line pipeline for quick tests |
-| `catalog.json` | Sample distributor catalog |
-| `retailers.json` | Sample retailer ledger: credit limits, balances and order history |
-
-## Known limitations
-
-- The catalog, the four sample orders and the retailer ledger are synthetic test data.
-- Orders and the ledger are held only for the browser session; there is no database yet, so balances reset when the service restarts.
-- Tally/ERP export is a CSV download; the read-back plays on screen rather than calling the retailer.
-- On Render's free tier the service sleeps after inactivity and takes about a minute to wake.
-
-## Roadmap
-
-A database behind the ledger, WhatsApp Business intake, direct Tally/Busy export, and a
-per-retailer alias memory so the catalog match sharpens with every order processed.
+| `test_key.py` | Quick Sarvam API key verification script |
+| `catalog.json` | Sample FMCG catalog with phonetic aliases, GST slabs and distributor cost |
+| `catalog_pharma.json` / `catalog_hardware.json` | Sample catalogs for the pharma and hardware modes (same schema) |
+| `retailers.json` | Sample retailer ledger: credit limits, balances, dated open invoices (aging), preferences, and order history with SKUs |

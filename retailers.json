@@ -4,9 +4,24 @@
     "credit_limit": 20000,
     "outstanding": 7200,
     "reorder": "2 peti Parle-G, 5 packet Surf Excel, 1 tin Fortune oil",
+    "preferences": {},
+    "open_invoices": [
+      { "date": "2026-12-18", "amount": 4200 },
+      { "date": "2026-11-10", "amount": 3000 }
+    ],
     "history": [
-      {"date": "2026-12-22", "total": 4100, "items": "2 peti Parle-G, 5 packet Surf Excel"},
-      {"date": "2026-12-15", "total": 3100, "items": "1 tin Fortune oil, 2 dozen Dettol"}
+      {
+        "date": "2026-12-22",
+        "total": 4100,
+        "items": "2 peti Parle-G, 5 packet Surf Excel",
+        "skus": ["PAR-G-005", "SRF-EW-1KG"]
+      },
+      {
+        "date": "2026-12-15",
+        "total": 3100,
+        "items": "1 tin Fortune oil, 2 dozen Dettol",
+        "skus": ["FRT-SL-15L", "DET-SP-075"]
+      }
     ]
   },
   {
@@ -14,9 +29,24 @@
     "credit_limit": 15000,
     "outstanding": 14000,
     "reorder": "3 box Maggi, 2 bag Tata salt",
+    "preferences": {},
+    "open_invoices": [
+      { "date": "2026-12-05", "amount": 6000 },
+      { "date": "2026-10-20", "amount": 8000 }
+    ],
     "history": [
-      {"date": "2026-12-23", "total": 5200, "items": "4 box Maggi, 3 bag Tata salt"},
-      {"date": "2026-12-18", "total": 4800, "items": "6 box Maggi"}
+      {
+        "date": "2026-12-23",
+        "total": 5200,
+        "items": "4 box Maggi, 3 bag Tata salt",
+        "skus": ["MGI-2M-070", "TAT-SLT-1KG"]
+      },
+      {
+        "date": "2026-12-18",
+        "total": 4800,
+        "items": "6 box Maggi",
+        "skus": ["MGI-2M-070"]
+      }
     ]
   },
   {
@@ -24,8 +54,17 @@
     "credit_limit": 12000,
     "outstanding": 3300,
     "reorder": "1 dozen Colgate, 2 dozen Dettol",
+    "preferences": {},
+    "open_invoices": [
+      { "date": "2026-12-22", "amount": 3300 }
+    ],
     "history": [
-      {"date": "2026-12-21", "total": 2100, "items": "1 dozen Colgate, 1 dozen Dettol"}
+      {
+        "date": "2026-12-21",
+        "total": 2100,
+        "items": "1 dozen Colgate, 1 dozen Dettol",
+        "skus": ["CLG-ST-100", "DET-SP-075"]
+      }
     ]
   },
   {
@@ -33,9 +72,26 @@
     "credit_limit": 25000,
     "outstanding": 9500,
     "reorder": "4 peti Parle-G, 1 tin Fortune oil",
+    "preferences": {
+      "parle-g": "PAR-G-020"
+    },
+    "open_invoices": [
+      { "date": "2026-11-20", "amount": 5000 },
+      { "date": "2026-09-28", "amount": 4500 }
+    ],
     "history": [
-      {"date": "2026-12-24", "total": 6070, "items": "4 peti Parle-G, 1 tin Fortune oil"},
-      {"date": "2026-12-19", "total": 4300, "items": "2 tin Fortune oil"}
+      {
+        "date": "2026-12-24",
+        "total": 6070,
+        "items": "4 peti Parle-G, 1 tin Fortune oil",
+        "skus": ["PAR-G-020", "FRT-SL-15L"]
+      },
+      {
+        "date": "2026-12-19",
+        "total": 4300,
+        "items": "2 tin Fortune oil",
+        "skus": ["FRT-SL-15L"]
+      }
     ]
   }
 ]

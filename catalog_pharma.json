@@ -1,0 +1,79 @@
+[
+  {
+    "sku_id": "CRO-500-15",
+    "brand": "Crocin",
+    "name": "Crocin Advance 500mg (strip of 15)",
+    "pack_size": "500mg strip",
+    "unit": "strip",
+    "price_per_unit": 30,
+    "cost_per_unit": 26,
+    "gst_rate": 5,
+    "aliases": ["crocin", "crosin", "crocin 500", "500", "paracetamol", "fever tablet"]
+  },
+  {
+    "sku_id": "CRO-650-15",
+    "brand": "Crocin",
+    "name": "Crocin 650mg (strip of 15)",
+    "pack_size": "650mg strip",
+    "unit": "strip",
+    "price_per_unit": 36,
+    "cost_per_unit": 31,
+    "gst_rate": 5,
+    "aliases": ["crocin", "crosin", "crocin 650", "650", "paracetamol", "fever tablet"]
+  },
+  {
+    "sku_id": "DOL-650-15",
+    "brand": "Dolo",
+    "name": "Dolo 650 (strip of 15)",
+    "pack_size": "650mg strip",
+    "unit": "strip",
+    "price_per_unit": 32,
+    "cost_per_unit": 28,
+    "gst_rate": 5,
+    "aliases": ["dolo", "dolo 650", "dollo", "dolo650"]
+  },
+  {
+    "sku_id": "AUG-625-10",
+    "brand": "Augmentin",
+    "name": "Augmentin 625 Duo (strip of 10)",
+    "pack_size": "625mg strip",
+    "unit": "strip",
+    "price_per_unit": 210,
+    "cost_per_unit": 190,
+    "gst_rate": 5,
+    "aliases": ["augmentin", "augmentin 625", "agumentin", "antibiotic"]
+  },
+  {
+    "sku_id": "PAN-40-15",
+    "brand": "Pantocid",
+    "name": "Pantocid 40 (strip of 15)",
+    "pack_size": "40mg strip",
+    "unit": "strip",
+    "price_per_unit": 95,
+    "cost_per_unit": 85,
+    "gst_rate": 5,
+    "aliases": ["pantocid", "pantop", "pantocid 40", "acidity tablet", "pantoprazole"]
+  },
+  {
+    "sku_id": "ORS-OR-10",
+    "brand": "Electral",
+    "name": "Electral ORS Orange (box of 10 sachets)",
+    "pack_size": "box of 10",
+    "unit": "box",
+    "price_per_unit": 120,
+    "cost_per_unit": 105,
+    "gst_rate": 5,
+    "aliases": ["ors", "electral", "ors powder", "orsa", "sachet"]
+  },
+  {
+    "sku_id": "BEN-CS-100",
+    "brand": "Benadryl",
+    "name": "Benadryl Cough Syrup 100ml",
+    "pack_size": "100ml bottle",
+    "unit": "bottle",
+    "price_per_unit": 115,
+    "cost_per_unit": 102,
+    "gst_rate": 5,
+    "aliases": ["benadryl", "cough syrup", "khasi syrup", "cough", "syrup"]
+  }
+]

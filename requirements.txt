@@ -7,3 +7,4 @@ noisereduce
 soundfile
 scipy
 imageio-ffmpeg
+qrcode[pil]

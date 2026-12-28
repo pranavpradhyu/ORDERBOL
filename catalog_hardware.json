@@ -1,0 +1,79 @@
+[
+  {
+    "sku_id": "FIN-WIRE-15",
+    "brand": "Finolex",
+    "name": "Finolex 1.5 sqmm Wire Coil 90m",
+    "pack_size": "1.5 sqmm",
+    "unit": "coil",
+    "price_per_unit": 1150,
+    "cost_per_unit": 1050,
+    "gst_rate": 18,
+    "aliases": ["finolex wire", "wire", "taar", "1.5 wire", "finolex", "1.5 sqmm", "1.5"]
+  },
+  {
+    "sku_id": "FIN-WIRE-25",
+    "brand": "Finolex",
+    "name": "Finolex 2.5 sqmm Wire Coil 90m",
+    "pack_size": "2.5 sqmm",
+    "unit": "coil",
+    "price_per_unit": 1850,
+    "cost_per_unit": 1700,
+    "gst_rate": 18,
+    "aliases": ["finolex wire", "wire", "taar", "2.5 wire", "finolex", "2.5 sqmm", "2.5"]
+  },
+  {
+    "sku_id": "AST-CPVC-075",
+    "brand": "Astral",
+    "name": "Astral CPVC Pipe 3/4 inch (3m)",
+    "pack_size": "3/4 inch",
+    "unit": "length",
+    "price_per_unit": 320,
+    "cost_per_unit": 285,
+    "gst_rate": 18,
+    "aliases": ["cpvc pipe", "cpvc", "pipe", "astral pipe", "3/4 pipe"]
+  },
+  {
+    "sku_id": "AST-PVC-1",
+    "brand": "Astral",
+    "name": "Astral PVC Pipe 1 inch (3m)",
+    "pack_size": "1 inch",
+    "unit": "length",
+    "price_per_unit": 260,
+    "cost_per_unit": 230,
+    "gst_rate": 18,
+    "aliases": ["pvc pipe", "pvc", "pipe", "astral pipe", "1 inch pipe"]
+  },
+  {
+    "sku_id": "HAV-MCB-32",
+    "brand": "Havells",
+    "name": "Havells 32A Single Pole MCB",
+    "pack_size": "32A",
+    "unit": "piece",
+    "price_per_unit": 240,
+    "cost_per_unit": 210,
+    "gst_rate": 18,
+    "aliases": ["mcb", "havells mcb", "32 amp mcb", "mcb 32", "mcb 32a"]
+  },
+  {
+    "sku_id": "ANC-SW-6",
+    "brand": "Anchor",
+    "name": "Anchor Penta 6A Switch",
+    "pack_size": "6A",
+    "unit": "piece",
+    "price_per_unit": 55,
+    "cost_per_unit": 45,
+    "gst_rate": 18,
+    "aliases": ["anchor switch", "switch", "button", "anchor 6a", "anchor"]
+  },
+  {
+    "sku_id": "FIN-TAPE-12",
+    "brand": "Finolex Tape",
+    "name": "Finolex Insulation Tape (dozen)",
+    "pack_size": "dozen",
+    "unit": "dozen",
+    "price_per_unit": 180,
+    "cost_per_unit": 150,
+    "gst_rate": 18,
+    "aliases": ["tape", "insulation tape", "black tape", "pvc tape"]
+  }
+]

@@ -1,8 +1,11 @@
-import core                                       # reuses the key loading
+"""Quick check that SARVAM_API_KEY works."""
+import core
 
-reply = core.get_client().chat.completions(       # one tiny request
+client = core.get_client()
+resp = client.chat.completions(
     model="sarvam-105b",
-    messages=[{"role": "user", "content": "Say hello in Hindi in one line."}],
-    max_tokens=200,
-    reasoning_effort=None)
-print(reply.choices[0].message.content)           # a greeting means the key works
+    messages=[{"role": "user", "content": "Say hello in Hindi in one short sentence."}],
+    max_tokens=64,
+    reasoning_effort=None,
+)
+print(resp.choices[0].message.content)
