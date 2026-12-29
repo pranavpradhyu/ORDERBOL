@@ -138,9 +138,19 @@ def open_questions(order):
     return bool(core.review(order["result"], catalog, order["choices"], order["quantities"])[2])
 
 
+def voice_label(lang, spoken):
+    """Say which language the audio is really in."""
+    name = core.TRANSLATE_LANGUAGES[lang]
+    if spoken == lang:
+        return f"Spoken in {name} by Sarvam Bulbul."
+    return (f"Bulbul has no {name} voice yet, so this audio is the same message in "
+            f"{core.TRANSLATE_LANGUAGES[spoken]}. The text above is in {name}.")
+
+
 def process(order, use_denoise):
     """Run speech or slip reading, then match products using retailer preferences."""
     client = core.get_client()
+    notes = []
     if order["source"] == "voice":
         suffix = os.path.splitext(order["filename"])[1].lower() or ".wav"
         samples = core.decode_audio(order["data"], suffix)
@@ -149,12 +159,15 @@ def process(order, use_denoise):
         order["seconds"] = len(samples) / core.SAMPLE_RATE
         text = core.transcribe(client, samples, catalog)
     elif order["source"] == "slip":
-        text = core.read_slip(client, order["data"], order["filename"], order["lang"])
+        text, notes = core.clean_slip(core.read_slip(client, order["data"], order["filename"], order["lang"]))
+        if not text:
+            raise ValueError("Every line on this slip looks crossed out.")
     else:
         text = order["text"]
     retailer = retailer_of(order)
     prefs = retailer.get("preferences") if retailer else None
     order["result"] = core.extract_order(client, text, catalog, retailer_prefs=prefs, industry=industry)
+    order["result"]["notes"] = notes
 
 
 # ---------- Header ----------
@@ -305,10 +318,9 @@ with st.expander("Retailer credit ledger & udhaar collection"):
                         translated_ok = True
                     except Exception as e:
                         rec["warnings"].append(f"Translation failed — showing the English reminder: {e}")
-                # Only voice when the text is actually in the target language (never speak English with a Tamil voice)
-                if translated_ok and rem_lang in core.READBACK_TEMPLATES:
+                if translated_ok:                                       # never read an English fallback in a regional voice
                     try:
-                        rec["audio"] = core.speak(core.get_client(), rec["text"], rem_lang)
+                        rec["audio"], rec["spoken"] = core.voice_message(core.get_client(), eng, rem_lang, rec["text"])
                     except Exception as e:
                         rec["warnings"].append(f"Voice generation failed — the text reminder is still ready: {e}")
             state.setdefault("reminders", {})[rem_key] = rec
@@ -324,8 +336,7 @@ with st.expander("Retailer credit ledger & udhaar collection"):
                 st.warning(w)
             if rec.get("audio"):
                 st.audio(rec["audio"], format="audio/wav")
-            elif rec["lang"] not in core.READBACK_TEMPLATES:
-                st.caption("Bulbul has no voice for this language yet — text reminder only.")
+                st.caption(voice_label(rec["lang"], rec["spoken"]))
             if rec.get("due") and vpa:                                   # 1-tap UPI pay QR for the full balance
                 ref = re.sub(r"[^a-z0-9]", "", core.normalize_name(rem_key))[:12]   # alphanumeric tr, UPI-safe
                 link = core.upi_link(rec["due"], rec.get("biz", "Distributor"), vpa=vpa, note="OrderBol dues",
@@ -502,6 +513,8 @@ def workspace(order):
             a.text(result["raw_input"])
             b.caption("English translation")
             b.text(result.get("english_translation", ""))
+            for note in result.get("notes", []):
+                st.info(note)
     if not result:
         return
 
@@ -705,7 +718,7 @@ def workspace(order):
                     qc.image(core.upi_qr_png(pay), width=150)
                     tc.caption(f"Scan to pay this invoice — **Rs {grand:,.0f}**. {pays_to}")
         if can_message:
-            with st.expander("Translate this message to any language (Sarvam Translate)"):
+            with st.expander("Translate and hear this message (22 Indian languages)"):
                 tlangs = list(core.TRANSLATE_LANGUAGES)
                 tc1, tc2 = st.columns([2, 1])
                 tgt = tc1.selectbox(
@@ -714,20 +727,29 @@ def workspace(order):
                     format_func=core.TRANSLATE_LANGUAGES.get, key=f"xlang_{oid}")
                 tc2.write("")
                 base = core.whatsapp_reply(order["store"], rows, cred, "en-IN")        # English source text
-                if tc2.button("Translate", key=f"xbtn_{oid}", width="stretch"):
+                if tc2.button("Translate & speak", key=f"xbtn_{oid}", width="stretch"):
+                    order["xlate"] = None
                     try:
-                        with st.spinner("Translating via Sarvam..."):
-                            order["xlate"] = (tgt, base, core.translate_message(core.get_client(), base, tgt))
-                    except Exception as e:
-                        st.error(f"Translation failed: {e}")
+                        with st.spinner("Translating and voicing via Sarvam..."):
+                            client = core.get_client()
+                            text = core.translate_message(client, base, tgt)
+                            order["xlate"] = {"lang": tgt, "source": base, "text": text, "audio": None}
+                            order["xlate"]["audio"], order["xlate"]["spoken"] = core.voice_message(
+                                client, base, tgt, text)
+                    except Exception as e:                                             # keep the text if only the voice failed
+                        what = "Voice failed, the text is still ready" if order["xlate"] else "Translation failed"
+                        st.error(f"{what}: {e}")
                 if order.get("xlate"):
-                    code, src, txt = order["xlate"]
-                    if src != base:                                                   # order/credit changed since
+                    x = order["xlate"]
+                    if x["source"] != base:                                           # order/credit changed since
                         st.caption("Order changed — translate again for an up-to-date message.")
                     else:
-                        st.caption(f"Sarvam Translate → {core.TRANSLATE_LANGUAGES.get(code, code)}")
-                        st.code(txt, language=None)
-                        st.link_button("Open in WhatsApp", core.whatsapp_link(txt))
+                        st.caption(f"Sarvam Translate → {core.TRANSLATE_LANGUAGES[x['lang']]}")
+                        st.code(x["text"], language=None)
+                        if x["audio"]:
+                            st.audio(x["audio"], format="audio/wav")
+                            st.caption(voice_label(x["lang"], x["spoken"]))
+                        st.link_button("Open in WhatsApp", core.whatsapp_link(x["text"]))
 
         if order["confirmed"]:
             safe = re.sub(r"[^A-Za-z0-9]+", "_", order["store"]).strip("_") or "order"

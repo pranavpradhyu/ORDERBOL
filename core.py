@@ -319,6 +319,7 @@ def extract_order(client, text, catalog, retailer_prefs=None, industry="fmcg"):
         f"Several SKUs fit ({pack_eg}) and no retailer preference applies: "
         "status 'needs_clarification', sku_id '', list them in candidates, ask a short Hinglish question. "
         "Never guess a pack size or variant.\n"
+        "The unit never decides the match: '4 packet colgate' still matches a Colgate sold by the dozen.\n"
         "Not in the catalog: status 'unmatched' with a short question.\n"
         "Use qty 0 if no quantity was said. Write unit in lowercase English letters, "
         "or '' if none was said.\n\nCATALOG:\n"
@@ -353,6 +354,7 @@ def extract_order(client, text, catalog, retailer_prefs=None, industry="fmcg"):
         if item.get("status") == "matched" and item.get("sku_id") not in known:
             item["status"] = "needs_clarification"                       # never trust an invented id
             item["clarification_question"] = "Kaunsa product chahiye?"
+    rescue_unmatched(result, catalog)                                    # stocked items the model called 'not in catalog'
     return enforce_pack_sizes(result, catalog, pref_skus)                # deterministic pack-size guard
 
 
@@ -377,6 +379,65 @@ def _pack_marks(catalog):
     return by_brand, marks
 
 
+def _said_specs(item):
+    """Spoken tokens with the order quantity removed, so the retailer's quantity ('2 coil')
+    can't be mistaken for a pack/variant spec ('2.5 sqmm'). Only ONE quantity occurrence is
+    dropped — a same-valued pack spec elsewhere ('5 peti Parle 5') is kept."""
+    seq = re.findall(r"[a-z0-9]+(?:[./][0-9]+)*", (item.get("spoken_text") or "").lower())
+    unit_toks = _tokens(item.get("unit"))
+    qstrs = set()
+    qty = item.get("qty")
+    if qty is not None:
+        try:
+            q = float(qty)
+            qstrs = {str(qty), str(int(q)) if q.is_integer() else str(q)}
+        except (TypeError, ValueError):
+            qstrs = {str(qty)}
+    out, removed = [], False
+    for i, t in enumerate(seq):
+        nxt = seq[i + 1] if i + 1 < len(seq) else None
+        # a quantity sits at the start or right before a unit word ('5 peti', 'pipe 1 length')
+        if not removed and t in qstrs and (i == 0 or nxt in _UNIT_WORDS or nxt in unit_toks):
+            removed = True
+            continue
+        out.append(t)
+    return set(out) - _UNIT_WORDS - unit_toks
+
+
+def rescue_unmatched(result, catalog):
+    """Match a stocked product the model reported as 'not in catalog' (e.g. '4 packet colgate', sold by the dozen).
+
+    Only a full match counts: every word must belong to that product, and every number must be one of its
+    sizes. So 'colgate brush', 'tata tea' or a strength we do not stock stays unmatched."""
+    def number(token):
+        found = re.match(r"\d+(?:[./]\d+)*", token)
+        return found.group() if found else ""
+
+    for item in result.get("items", []):
+        if item.get("status") != "unmatched":
+            continue
+        if not item.get("qty"):                                          # quantity left out for unmatched items: read it
+            lead = re.match(r"\s*(\d+)\s+([a-z]+)", (item.get("spoken_text") or "").lower())
+            if lead and lead.group(2) in _UNIT_WORDS:
+                item["qty"], item["unit"] = int(lead.group(1)), item.get("unit") or lead.group(2)
+        said = _said_specs(item)
+        words = {t for t in said if not number(t)}
+        numbers = {number(t) for t in said} - {""}
+        if not words:
+            continue
+        hits = []
+        for c in catalog:
+            aliases = [_tokens(x) for x in c["aliases"]]
+            own = set().union(_tokens(c["name"]), _tokens(c["brand"]), _tokens(c["pack_size"]), *aliases)
+            named = words in aliases or _tokens(c["brand"]) - _UNIT_WORDS <= words
+            if named and words <= own and numbers <= {number(t) for t in own}:
+                hits.append(c)
+        if hits and len({c["brand"] for c in hits}) == 1:                # one brand: the pack guard settles the size
+            item["status"], item["sku_id"] = "matched", hits[0]["sku_id"]
+            item["candidates"], item["clarification_question"] = [], ""
+    return result
+
+
 def enforce_pack_sizes(result, catalog, pref_skus=None):
     """Resolve pack size deterministically: a pack the retailer actually named always wins;
     a saved preference only fills the gap when no pack was named; otherwise ask."""
@@ -391,32 +452,8 @@ def enforce_pack_sizes(result, catalog, pref_skus=None):
         packs = " ya ".join(c["pack_size"] for c in siblings)
         item["clarification_question"] = f"{siblings[0]['brand']} ka kaunsa pack chahiye: {packs}?"
 
-    def said_specs(item):
-        """Spoken tokens with the order quantity removed, so the retailer's quantity ('2 coil')
-        can't be mistaken for a pack/variant spec ('2.5 sqmm'). Only ONE quantity occurrence is
-        dropped — a same-valued pack spec elsewhere ('5 peti Parle 5') is kept."""
-        seq = re.findall(r"[a-z0-9]+(?:[./][0-9]+)*", (item.get("spoken_text") or "").lower())
-        unit_toks = _tokens(item.get("unit"))
-        qstrs = set()
-        qty = item.get("qty")
-        if qty is not None:
-            try:
-                q = float(qty)
-                qstrs = {str(qty), str(int(q)) if q.is_integer() else str(q)}
-            except (TypeError, ValueError):
-                qstrs = {str(qty)}
-        out, removed = [], False
-        for i, t in enumerate(seq):
-            nxt = seq[i + 1] if i + 1 < len(seq) else None
-            # a quantity sits at the start or right before a unit word ('5 peti', 'pipe 1 length')
-            if not removed and t in qstrs and (i == 0 or nxt in _UNIT_WORDS or nxt in unit_toks):
-                removed = True
-                continue
-            out.append(t)
-        return set(out) - _UNIT_WORDS - unit_toks
-
     for item in result.get("items", []):
-        said = said_specs(item)
+        said = _said_specs(item)
         status, sku = item.get("status"), item.get("sku_id")
         if status == "matched" and sku in by_id:
             siblings = by_brand.get(by_id[sku]["brand"], [])
@@ -532,12 +569,22 @@ def resolve_reply(client, reply, pending, catalog):
 
 
 # ---------- Amounts, read-back & WhatsApp reply (Phase 3 + Phase 4) ----------
+_PIECE_WORDS = {"pc", "pcs", "piece", "no", "nos", "tube", "bar"}
+
+
 def estimate(qty, unit, product):
-    """Price a line only when the spoken unit matches the catalog's priced unit."""
-    spoken = (unit or "").lower().rstrip("s")
-    if spoken and spoken != product["unit"]:
-        return None
-    return qty * product["price_per_unit"]
+    """Price a line when the spoken unit is the catalog's unit, or pieces against dozens. Otherwise None."""
+    spoken = (unit or "").lower()
+    spoken = spoken if spoken in _PIECE_WORDS else {"boxes": "box"}.get(spoken, spoken.rstrip("s"))
+    sold_by, price = product["unit"], product["price_per_unit"]
+    pieces = _PIECE_WORDS | set(product.get("piece_units", []))           # e.g. one packet of Colgate is one piece
+    if not spoken or spoken == sold_by:
+        return qty * price
+    if sold_by == "dozen" and spoken in pieces:
+        return round(qty * price / 12, 2)
+    if spoken == "dozen" and sold_by in ("packet", "piece"):
+        return qty * 12 * price
+    return None
 
 
 READBACK_TEMPLATES = {
@@ -752,7 +799,9 @@ def order_margin(rows, by_id):
         if taxable is None:
             continue
         sell += taxable
-        cost += r["Qty"] * by_id.get(r["SKU"], {}).get("cost_per_unit", 0)
+        product = by_id.get(r["SKU"], {})
+        if product.get("price_per_unit"):                                # scale by value, so 4 of a dozen costs 4/12
+            cost += taxable * product.get("cost_per_unit", 0) / product["price_per_unit"]
     margin = sell - cost
     pct = (margin / sell * 100.0) if sell else 0.0
     return round(margin, 2), round(pct, 1)
@@ -846,29 +895,47 @@ DEFAULT_SPEAKER = "shubh_enhi_ads"                                        # the 
 
 
 def speak(client, script, lang="hi-IN"):
-    """Turn the script into WAV audio with Bulbul v4 Flash, in the order's language."""
-    tpl = READBACK_TEMPLATES.get(lang, READBACK_TEMPLATES["hi-IN"])
+    """Turn the script into WAV audio with Bulbul, in the given language."""
     lang_code = lang if lang in READBACK_TEMPLATES else "hi-IN"
+    persona = READBACK_TEMPLATES[lang_code]["speaker"]
 
-    def convert(speaker):                                                # handle old SDKs on BOTH attempts
+    def convert(model, speaker):                                         # handle old SDKs on every attempt
         kwargs = dict(text=script[:2500], language_code=lang_code,
-                      model="bulbul:v4-flash", speaker=speaker, enable_preprocessing=True)
+                      model=model, speaker=speaker, enable_preprocessing=True)
         try:
             return client.text_to_speech.convert(**kwargs)
         except TypeError:                                                # older SDK without enable_preprocessing
             kwargs.pop("enable_preprocessing", None)
             return client.text_to_speech.convert(**kwargs)
 
-    try:
-        resp = convert(tpl["speaker"])
-    except Exception as e:
-        msg = str(e).lower()
-        voice_issue = any(w in msg for w in ("speaker", "voice", "persona"))
-        # Only a rejected persona is worth a default-voice retry; auth/network/quota errors would just fail again.
-        if tpl["speaker"] == DEFAULT_SPEAKER or not voice_issue:
-            raise
-        resp = convert(DEFAULT_SPEAKER)                                  # persona rejected: retry once with the default
-    return base64.b64decode(resp.audios[0])
+    # The regional v4 Flash voice first. If Sarvam rejects that voice, use v3's Shubh, which speaks all 11
+    # languages, so a Tamil message is never read out by a Hindi/English voice while a better one exists.
+    attempts = [("bulbul:v4-flash", persona), ("bulbul:v3", "shubh"), ("bulbul:v4-flash", DEFAULT_SPEAKER)]
+    for n, (model, speaker) in enumerate(attempts):
+        try:
+            return base64.b64decode(convert(model, speaker).audios[0])
+        except Exception as e:
+            voice_issue = any(w in str(e).lower() for w in ("speaker", "voice", "persona", "language", "model"))
+            # Key, network or credit errors would only fail again, so show them straight away.
+            if n == len(attempts) - 1 or not voice_issue:
+                raise
+
+
+def speakable(text):
+    """The same message without list dashes, line breaks and the word Rs, so it is read out naturally."""
+    lines = [re.sub(r"^\s*[-•*]\s*", "", ln).strip() for ln in (text or "").splitlines()]
+    joined = " ".join(ln if ln[-1] in ".:!?।॥,;" else ln + "," for ln in lines if ln)
+    return re.sub(r"\bRs\.?\s*(?=\d)", "₹", joined.rstrip(","))
+
+
+def voice_message(client, english, lang, text):
+    """Audio for a translated message. Returns (audio, language actually spoken).
+
+    Bulbul speaks 10 Indian languages and English. For the other 12 the written message stays in the
+    retailer's language and the audio is the same message in Hindi; the screen must say so."""
+    if lang in READBACK_TEMPLATES:
+        return speak(client, speakable(text), lang), lang
+    return speak(client, speakable(translate_message(client, english, "hi-IN")), "hi-IN"), "hi-IN"
 
 
 # ---------- TallyPrime Sales Order XML Export (Phase 4) ----------
@@ -968,6 +1035,28 @@ def read_slip(client, data, filename, language):
     if not text:
         raise ValueError("No text was found on this slip.")
     return text
+
+
+def clean_slip(text):
+    """Leave out crossed-out lines and count a line written twice only once. Returns (text, notes for the screen)."""
+    notes, kept, seen = [], [], set()
+    struck = re.findall(r"~~(.+?)~~|<(?:del|s|strike)>(.+?)</(?:del|s|strike)>", text, flags=re.I)
+    struck = [(a or b).strip() for a, b in struck if (a or b).strip()]
+    if struck:
+        text = re.sub(r"~~.+?~~|<(del|s|strike)>.+?</\1>", "", text, flags=re.I)
+        notes.append("Crossed out on the slip, so left out: " + ", ".join(struck))
+    twice = []
+    for line in text.splitlines():
+        key = " ".join(re.findall(r"\w+", line.lower()))
+        if key and re.search(r"\d", key) and key in seen:                # an order line: same item, same quantity
+            twice.append(" ".join(re.findall(r"[^\s|*#]+", line)))
+            continue
+        seen.add(key)
+        kept.append(line)
+    if twice:
+        notes.append("Read twice on the slip, counted once: " + ", ".join(twice)
+                     + ". One may be crossed out, so check the photo.")
+    return "\n".join(kept).strip(), notes
 
 
 # ---------- Turn a model result plus the user's answers into an order ----------

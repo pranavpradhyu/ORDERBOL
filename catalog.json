@@ -114,6 +114,7 @@
   },
   {
     "sku_id": "CLG-ST-100",
+    "piece_units": ["packet"],
     "brand": "Colgate",
     "name": "Colgate Strong Teeth 100g",
     "pack_size": "100g",
@@ -131,6 +132,7 @@
   },
   {
     "sku_id": "DET-SP-075",
+    "piece_units": ["packet"],
     "brand": "Dettol",
     "name": "Dettol Original Soap 75g",
     "pack_size": "75g",
