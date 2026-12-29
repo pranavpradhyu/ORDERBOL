@@ -697,6 +697,12 @@ def upi_link(amount, payee_name, vpa="orderbol@demoupi", note="OrderBol dues", t
     return link
 
 
+def whatsapp_link(message):
+    """Open WhatsApp with this message typed in. No number: the sender picks the chat, and nothing goes out by itself."""
+    from urllib.parse import quote
+    return "https://wa.me/?text=" + quote(message, safe="")
+
+
 def upi_qr_png(link):
     """Render a UPI link as a scannable PNG QR code (bytes)."""
     import io

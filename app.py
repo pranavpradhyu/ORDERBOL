@@ -44,13 +44,27 @@ SAMPLES = {
     ],
 }
 
+# One spoken sample per industry, each with a detail left out so OrderBol has to ask.
+VOICE_SAMPLES = {
+    "fmcg": ("Shree Ganesh Stores", "hi-IN", "नमस्ते भैया, दो पेटी Parle-G और एक टिन Fortune oil भेज देना।"),
+    "pharma": ("City Medicals", "hi-IN", "नमस्ते, Crocin की दो strip और एक box ORS भेज देना।"),
+    "hardware": ("Shakti Electricals", "hi-IN", "नमस्ते भैया, Finolex wire के दो coil और एक MCB भेज देना।"),
+}
+
+
+@st.cache_data(show_spinner=False)
+def sample_voice(text, lang):
+    """Bulbul speaks the sample once; later visitors reuse the clip instead of spending API credits."""
+    return core.speak(core.get_client(), text, lang)
+
+
 state = st.session_state
 industry = state.get("industry", "fmcg")
 catalog = core.load_catalog(industry)
 by_id = {c["sku_id"]: c for c in catalog}
 
 
-def add_order(store, source, lang, text=None, data=None, filename=None):
+def add_order(store, source, lang, text=None, data=None, filename=None, sample=False):
     """Put a new, unprocessed order at the top of the feed."""
     state.next_id += 1
     state.orders.insert(0, {
@@ -58,7 +72,7 @@ def add_order(store, source, lang, text=None, data=None, filename=None):
         "text": text, "data": data, "filename": filename,
         "result": None, "confirmed": False, "flag": False,
         "choices": {}, "quantities": {}, "voice": None,
-        "approved_rows": [], "approved_total": 0,
+        "approved_rows": [], "approved_total": 0, "sample": sample,
     })
     state.active = state.next_id
 
@@ -145,14 +159,15 @@ def process(order, use_denoise):
 
 # ---------- Header ----------
 title, ind_col, controls = st.columns([2.2, 1.3, 1])
-title.title("OrderBol - Distributor Order Desk")
+title.title("OrderBol")
+title.markdown("Takes retailer orders by voice, text or slip photo, checks their credit, and helps you collect dues.")
 inds = list(core.INDUSTRIES)
 chosen_ind = ind_col.selectbox("Industry", inds, index=inds.index(industry),
                                format_func=core.INDUSTRIES.get, key="industry_pick")
 if chosen_ind != industry:                         # switching mode reseeds the feed with that catalog's samples
     seed_industry(chosen_ind)
     st.rerun()
-language = controls.selectbox("Language", ["All"] + list(LANGUAGES.values()))
+language = controls.selectbox("Show orders in", ["All"] + list(LANGUAGES.values()))
 samples_now = SAMPLES.get(industry, SAMPLES["fmcg"])
 if controls.button("+ Simulate order", width="stretch"):
     store, lang, message = samples_now[state.sim % len(samples_now)]
@@ -161,6 +176,18 @@ if controls.button("+ Simulate order", width="stretch"):
 
 st.caption(f"Mode: **{core.INDUSTRIES[industry]}** — same engine, {len(catalog)} sample SKUs. "
            f"The retailer ledger is shared sample data across modes.")
+with st.container(border=True):
+    guide, go = st.columns([3, 1.2], vertical_alignment="center")
+    guide.markdown("**New here? Try it in a minute:** add the sample voice note, press **Process order**, "
+                   "answer the question it asks, then **Approve order**.")
+    if go.button("🎙️ Add sample voice note", type="primary", width="stretch", key="voice_sample"):
+        s_store, s_lang, s_text = VOICE_SAMPLES[industry]
+        try:
+            with st.spinner("Preparing the voice note..."):
+                clip = sample_voice(s_text, s_lang)
+            add_order(s_store, "voice", s_lang, data=clip, filename="sample.wav", sample=True)
+        except Exception as e:
+            st.error(f"Could not prepare the sample voice note: {e}")
 counts = st.columns(6)                             # filled in at the end, after any changes
 
 with st.expander("Add a retailer order"):
@@ -292,6 +319,7 @@ with st.expander("Retailer credit ledger & udhaar collection"):
             st.caption(f"Reminder → {core.TRANSLATE_LANGUAGES.get(rec['lang'], rec['lang'])} "
                        f"(WhatsApp-ready; paste or forward to the retailer)")
             st.code(rec["text"], language=None)
+            st.link_button("Open in WhatsApp", core.whatsapp_link(rec["text"]))
             for w in rec.get("warnings", []):                            # shown here, so st.rerun() can't wipe them
                 st.warning(w)
             if rec.get("audio"):
@@ -450,6 +478,8 @@ def workspace(order):
         st.markdown("**1. Raw input and AI understanding**")
         if order["source"] == "voice":
             st.audio(order["data"])
+            if order.get("sample"):
+                st.caption("Sample order, spoken by Sarvam Bulbul. Record your own under **Add a retailer order**.")
         elif order["source"] == "slip":
             st.image(order["data"], width=260)
         else:
@@ -660,7 +690,9 @@ def workspace(order):
         if can_message:
             label = "WhatsApp confirmation" if order["confirmed"] and cred["level"] != "block" else "WhatsApp payment request"
             with st.expander(label):
-                st.code(core.whatsapp_reply(order["store"], rows, cred, order["lang"]), language=None)
+                wa_text = core.whatsapp_reply(order["store"], rows, cred, order["lang"])
+                st.code(wa_text, language=None)
+                st.link_button("Open in WhatsApp", core.whatsapp_link(wa_text))
         if rows and order["confirmed"]:
             grand = core.invoice_breakup(rows, by_id)[3]
             payee = state.get("biz_name", "OrderBol Distributors")
@@ -695,6 +727,7 @@ def workspace(order):
                     else:
                         st.caption(f"Sarvam Translate → {core.TRANSLATE_LANGUAGES.get(code, code)}")
                         st.code(txt, language=None)
+                        st.link_button("Open in WhatsApp", core.whatsapp_link(txt))
 
         if order["confirmed"]:
             safe = re.sub(r"[^A-Za-z0-9]+", "_", order["store"]).strip("_") or "order"
