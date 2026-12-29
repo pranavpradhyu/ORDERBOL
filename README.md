@@ -60,8 +60,9 @@ confirmation, Sarvam Translate extends reach to all 22 Indian languages plus Eng
 |---|---|
 | Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, Odia, English | Assamese, Urdu, Sindhi, Konkani, Nepali, Sanskrit, Maithili, Dogri, Bodo, Manipuri, Santali, Kashmiri |
 
-The hand-written template wording has not yet been reviewed by native speakers, and only the Hindi,
-Tamil and Telugu reminder voices have been run against the live API so far; if a v4 Flash voice is rejected, the app uses Bulbul v3's Shubh in the same language, then the default voice.
+The hand-written template wording has not yet been reviewed by native speakers, and neither have
+the translations. On 29 December 2026 one test message was translated into all 22 Indian languages, and voiced in all 11
+Bulbul languages, on the live API without errors. If a v4 Flash voice is rejected, the app uses Bulbul v3's Shubh in the same language, then the default voice.
 Receivables aging and the end-of-day totals use India time (Asia/Kolkata), not the server's UTC clock.
 
 ## Sarvam AI products used

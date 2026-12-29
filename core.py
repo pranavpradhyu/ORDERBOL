@@ -694,7 +694,10 @@ def translate_message(client, text, target_lang, source_lang="en-IN"):
     except TypeError:                                                    # older SDK without an explicit model kwarg
         kwargs.pop("model", None)
         resp = client.text.translate(**kwargs)
-    return resp.translated_text
+    translated = resp.translated_text
+    if target_lang == "sat-IN" and "Rs" in text:                         # Santali came back as "dollar 3,266" in a live test
+        translated = translated.replace("ᱰᱚᱞᱟᱨ", "₹")
+    return translated
 
 
 def collection_reminder(store, aging, outstanding, biz="your distributor", oldest_days=None):
